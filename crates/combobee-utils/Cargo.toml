@@ -1,0 +1,4 @@
+[package]
+name = "combobee-utils"
+version.workspace = true
+edition.workspace = true

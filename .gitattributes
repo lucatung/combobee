@@ -1,0 +1,14 @@
+* text=auto eol=lf
+
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Explicit so these are never misdetected as text and EOL-converted.
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.bmp binary
+*.onnx binary
+*.wasm binary

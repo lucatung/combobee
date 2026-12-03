@@ -1,0 +1,14 @@
+[workspace]
+members = [
+    "crates/combobee-agent",
+    "crates/combobee-comm",
+    "crates/combobee-utils",
+    "crates/combobee-vision",
+    "crates/combobee-workflow",
+    "apps/combobee",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"

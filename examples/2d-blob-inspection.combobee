@@ -1,0 +1,88 @@
+{
+  "format": "combobee-workflow",
+  "version": 1,
+  "next_id": 8,
+  "nodes": [
+    {
+      "id": 1,
+      "operator": "source.random",
+      "position": [80.0, 120.0],
+      "params": {
+        "channels": 3,
+        "height": 128,
+        "sample_type": "u8",
+        "seed": 42,
+        "width": 128
+      },
+      "inputs": []
+    },
+    {
+      "id": 2,
+      "operator": "color.grayscale",
+      "position": [380.0, 120.0],
+      "params": {
+        "standard": "bt709"
+      },
+      "inputs": [1]
+    },
+    {
+      "id": 3,
+      "operator": "filter.gaussian",
+      "position": [680.0, 120.0],
+      "params": {
+        "sigma": 1.5
+      },
+      "inputs": [2]
+    },
+    {
+      "id": 4,
+      "operator": "threshold.otsu",
+      "position": [980.0, 120.0],
+      "params": {
+        "invert": false
+      },
+      "inputs": [3]
+    },
+    {
+      "id": 5,
+      "operator": "morph.open",
+      "position": [1280.0, 120.0],
+      "params": {
+        "radius": 1,
+        "shape": "box"
+      },
+      "inputs": [4]
+    },
+    {
+      "id": 6,
+      "operator": "analysis.blobs",
+      "position": [1580.0, 120.0],
+      "params": {
+        "connectivity": "8",
+        "max_area": 10000000,
+        "min_area": 4
+      },
+      "inputs": [5]
+    },
+    {
+      "id": 7,
+      "operator": "stats.table",
+      "position": [1880.0, 60.0],
+      "params": {
+        "column": "area"
+      },
+      "inputs": [6]
+    },
+    {
+      "id": 8,
+      "operator": "inspect.threshold_check",
+      "position": [2180.0, 60.0],
+      "params": {
+        "max_limit": 100000.0,
+        "metric": "row_count",
+        "min_limit": 1.0
+      },
+      "inputs": [7]
+    }
+  ]
+}
