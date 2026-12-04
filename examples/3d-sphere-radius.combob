@@ -6,7 +6,11 @@
     {
       "id": 1,
       "operator": "source.cloud_synthetic",
-      "position": [80.0, 120.0],
+      "position": [
+        80.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "count": 3000,
         "noise_std": 0.03,
@@ -19,44 +23,72 @@
     {
       "id": 2,
       "operator": "cloud.voxel_downsample",
-      "position": [380.0, 120.0],
+      "position": [
+        380.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "voxel_size": 0.2
       },
-      "inputs": [1]
+      "inputs": [
+        1
+      ]
     },
     {
       "id": 3,
       "operator": "cloud.sor_filter",
-      "position": [680.0, 120.0],
+      "position": [
+        680.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "k_neighbors": 12,
         "std_ratio": 2.0
       },
-      "inputs": [2]
+      "inputs": [
+        2
+      ]
     },
     {
       "id": 4,
       "operator": "cloud.fit_sphere",
-      "position": [980.0, 120.0],
+      "position": [
+        980.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "distance_threshold": 0.12,
         "max_iterations": 400,
         "seed": 3
       },
-      "inputs": [3]
+      "inputs": [
+        3
+      ]
     },
     {
       "id": 5,
       "operator": "stats.point_cloud",
-      "position": [1280.0, 60.0],
+      "position": [
+        1280.0,
+        60.0
+      ],
+      "enabled": true,
       "params": {},
-      "inputs": [4]
+      "inputs": [
+        4
+      ]
     },
     {
       "id": 6,
       "operator": "stats.point_cloud",
-      "position": [1280.0, 260.0],
+      "position": [
+        1280.0,
+        260.0
+      ],
+      "enabled": true,
       "params": {},
       "inputs": [
         {
@@ -68,7 +100,11 @@
     {
       "id": 7,
       "operator": "inspect.threshold_check",
-      "position": [1580.0, 60.0],
+      "position": [
+        1580.0,
+        60.0
+      ],
+      "enabled": true,
       "params": {
         "max_limit": 5.1,
         "metric": "radius",

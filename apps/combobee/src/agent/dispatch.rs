@@ -273,6 +273,7 @@ pub fn graph_summary(workflow: &Workflow) -> Json {
             json!({
                 "id": node.id(),
                 "operator": node.operator().id,
+                "enabled": node.is_enabled(),
                 "params": params,
                 "inputs": node.inputs(),
                 "position": node.position(),

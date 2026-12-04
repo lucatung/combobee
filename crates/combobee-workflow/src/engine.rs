@@ -1,11 +1,12 @@
 //! Running a workflow: the [`Executor`] that evaluates a graph, and the [`Engine`] that runs it on
 //! a worker thread.
 //!
-//! An evaluation visits the nodes in [`Workflow::order`], and the first node that cannot run stops
-//! it: later nodes are reported [`NodeStatus::Blocked`], and a live run ends. An ended source is not
-//! an error; it blocks its dependents while independent branches still run. The executor keeps one
-//! open source per source node between evaluations, reopening it when its operator or parameters
-//! change.
+//! An evaluation visits the nodes in [`Workflow::order`], and the first enabled node that cannot
+//! run stops it: later nodes are reported [`NodeStatus::Blocked`], and a live run ends. Disabled
+//! nodes and their dependents are [`NodeStatus::Skipped`] without stopping the rest of the run. An
+//! ended source is not an error; it blocks its dependents while independent branches still run.
+//! The executor keeps one open source per source node between evaluations, reopening it when its
+//! operator or parameters change.
 //!
 //! The engine evaluates on its own worker thread and its methods only queue a command, so the UI
 //! thread never waits. Uncollected reports are replaced rather than queued, so live mode drops
@@ -177,10 +178,10 @@ impl Executor {
 
     /// Evaluates every node of `workflow` once. Blocks until all operators finish.
     ///
-    /// The evaluation stops at the first node that fails or cannot run: the nodes after it in the
-    /// order are not run and are reported [`NodeStatus::Blocked`] with the reason. Nodes on
-    /// inactive conditional branches are reported [`NodeStatus::Skipped`] without halting the run.
-    /// The report's `ticket` is `None` and `live` is false; the caller sets them.
+    /// The evaluation stops at the first enabled node that fails or cannot run: the nodes after it
+    /// in the order are not run and are reported [`NodeStatus::Blocked`] with the reason. Disabled
+    /// nodes and inactive conditional branches are reported [`NodeStatus::Skipped`] without
+    /// halting the run. The report's `ticket` is `None` and `live` is false; the caller sets them.
     pub fn run(&mut self, workflow: &Workflow) -> Report {
         let started = Instant::now();
         self.sequence += 1;
@@ -248,7 +249,11 @@ impl Executor {
 
             if paired_starts.contains(&id) {
                 let node_started = Instant::now();
-                let (outcome, ctx) = prepare_loop_start(node, &nodes);
+                let (outcome, ctx) = if node.is_enabled() {
+                    prepare_loop_start(node, &nodes)
+                } else {
+                    (Outcome::Skipped, None)
+                };
                 let duration = match &outcome {
                     Outcome::Blocked(_) | Outcome::Skipped => Duration::ZERO,
                     _ => node_started.elapsed(),
@@ -289,6 +294,9 @@ impl Executor {
 
     fn eval_node(&mut self, node: &Node, done: &BTreeMap<NodeId, NodeReport>) -> NodeReport {
         let node_started = Instant::now();
+        if !node.is_enabled() {
+            return node_report(Outcome::Skipped, Duration::ZERO);
+        }
         let outcome = match node.operator().behavior {
             Behavior::Source(open) => self.pull(node, open),
             Behavior::Transform(run) => transform(node, run, done),
@@ -347,6 +355,13 @@ impl Executor {
         if total_iterations == 0 {
             for &body_id in &region.body {
                 nodes.insert(body_id, without_output(NodeStatus::Skipped, Duration::ZERO));
+            }
+            if !end_node.is_enabled() {
+                nodes.insert(
+                    region.end,
+                    without_output(NodeStatus::Skipped, Duration::ZERO),
+                );
+                return;
             }
             let (table, summary) =
                 build_loop_end_outputs(&[], 0, 0, end_node.params().text("pass_metric"));
@@ -412,6 +427,10 @@ impl Executor {
                 return;
             }
 
+            if !end_node.is_enabled() {
+                continue;
+            }
+
             match collect_inputs(end_node, nodes) {
                 InputFetch::Ready(inputs) => {
                     let Some(metrics) = inputs.first().and_then(|p| p.as_metrics()) else {
@@ -445,6 +464,13 @@ impl Executor {
             }
         }
 
+        if !end_node.is_enabled() {
+            nodes.insert(
+                region.end,
+                without_output(NodeStatus::Skipped, Duration::ZERO),
+            );
+            return;
+        }
         let (table, summary) = build_loop_end_outputs(
             &collected_rows,
             total_iterations,
@@ -1281,6 +1307,65 @@ mod tests {
             NodeStatus::Blocked(ref message) if message.contains("stopped")
         ));
         assert!(report.errored());
+    }
+
+    #[test]
+    fn disabling_an_invalid_node_allows_independent_branches_to_run() {
+        let (mut workflow, source, blur) = pipeline();
+        let disabled = workflow.add_node("filter.mean", [0.0, 100.0]).unwrap();
+        let dependent = workflow.add_node("filter.mean", [200.0, 100.0]).unwrap();
+        let independent = workflow.add_node("source.random", [400.0, 100.0]).unwrap();
+        workflow.connect(disabled, dependent, 0).unwrap();
+        workflow.set_enabled(disabled, false).unwrap();
+
+        let report = Executor::new().run(&workflow);
+
+        assert_eq!(report.nodes[&source].status, NodeStatus::Done);
+        assert_eq!(report.nodes[&blur].status, NodeStatus::Done);
+        assert_eq!(report.nodes[&disabled].status, NodeStatus::Skipped);
+        assert_eq!(report.nodes[&dependent].status, NodeStatus::Skipped);
+        assert_eq!(report.nodes[&independent].status, NodeStatus::Done);
+        assert!(!report.errored());
+    }
+
+    #[test]
+    fn a_disabled_loop_end_is_skipped_for_nonempty_and_empty_loops() {
+        let mut workflow = Workflow::new();
+        let source = workflow.add_node("source.random", [0.0, 0.0]).unwrap();
+        let repeat = workflow.add_node("control.repeat", [200.0, 0.0]).unwrap();
+        let condition = workflow
+            .add_node("control.condition", [400.0, 0.0])
+            .unwrap();
+        let end = workflow.add_node("control.loop_end", [600.0, 0.0]).unwrap();
+        workflow.connect(source, repeat, 0).unwrap();
+        workflow.connect_ports(repeat, 1, condition, 0).unwrap();
+        workflow.connect(condition, end, 0).unwrap();
+        workflow
+            .set_param(repeat, "count", ParamValue::Int(2))
+            .unwrap();
+        workflow
+            .set_param(condition, "metric", ParamValue::Text("index".to_owned()))
+            .unwrap();
+        workflow
+            .set_param(condition, "op", ParamValue::Text("<".to_owned()))
+            .unwrap();
+        workflow
+            .set_param(condition, "threshold", ParamValue::Float(2.0))
+            .unwrap();
+        workflow.set_enabled(end, false).unwrap();
+
+        let report = Executor::new().run(&workflow);
+        assert_eq!(report.nodes[&condition].status, NodeStatus::Done);
+        assert_eq!(report.nodes[&end].status, NodeStatus::Skipped);
+        assert!(!report.errored());
+
+        workflow
+            .set_param(repeat, "count", ParamValue::Int(0))
+            .unwrap();
+        let report = Executor::new().run(&workflow);
+        assert_eq!(report.nodes[&condition].status, NodeStatus::Skipped);
+        assert_eq!(report.nodes[&end].status, NodeStatus::Skipped);
+        assert!(!report.errored());
     }
 
     #[test]

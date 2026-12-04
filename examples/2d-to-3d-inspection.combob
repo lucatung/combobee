@@ -6,7 +6,11 @@
     {
       "id": 1,
       "operator": "source.random",
-      "position": [80.0, 120.0],
+      "position": [
+        80.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "channels": 1,
         "height": 32,
@@ -19,16 +23,26 @@
     {
       "id": 2,
       "operator": "filter.gaussian",
-      "position": [380.0, 120.0],
+      "position": [
+        380.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "sigma": 1.2
       },
-      "inputs": [1]
+      "inputs": [
+        1
+      ]
     },
     {
       "id": 3,
       "operator": "convert.heightmap_to_cloud",
-      "position": [680.0, 120.0],
+      "position": [
+        680.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "dx": 0.2,
         "dy": 0.2,
@@ -37,26 +51,40 @@
         "min_z": -100.0,
         "z_offset": 0.0
       },
-      "inputs": [2]
+      "inputs": [
+        2
+      ]
     },
     {
       "id": 4,
       "operator": "cloud.estimate_normals",
-      "position": [980.0, 120.0],
+      "position": [
+        980.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "k_neighbors": 12,
         "view_x": 0.0,
         "view_y": 0.0,
         "view_z": 1000.0
       },
-      "inputs": [3]
+      "inputs": [
+        3
+      ]
     },
     {
       "id": 5,
       "operator": "stats.point_cloud",
-      "position": [1280.0, 120.0],
+      "position": [
+        1280.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {},
-      "inputs": [4]
+      "inputs": [
+        4
+      ]
     }
   ]
 }

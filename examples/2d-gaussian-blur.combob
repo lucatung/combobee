@@ -6,7 +6,11 @@
     {
       "id": 1,
       "operator": "source.random",
-      "position": [80.0, 120.0],
+      "position": [
+        80.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "channels": 3,
         "height": 128,
@@ -19,11 +23,17 @@
     {
       "id": 2,
       "operator": "filter.gaussian",
-      "position": [380.0, 120.0],
+      "position": [
+        380.0,
+        120.0
+      ],
+      "enabled": true,
       "params": {
         "sigma": 1.5
       },
-      "inputs": [1]
+      "inputs": [
+        1
+      ]
     }
   ]
 }

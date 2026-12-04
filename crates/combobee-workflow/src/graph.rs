@@ -54,6 +54,7 @@ pub struct Node {
     params: Params,
     position: [f32; 2],
     inputs: Vec<Option<Connection>>,
+    enabled: bool,
 }
 
 impl Node {
@@ -72,6 +73,10 @@ impl Node {
     /// The top-left corner on the canvas, in canvas units.
     pub fn position(&self) -> [f32; 2] {
         self.position
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.enabled
     }
 
     /// For each input port of the operator, the upstream node and output port connected to it,
@@ -352,6 +357,7 @@ impl Workflow {
                 params: operator.default_params(),
                 position,
                 inputs: vec![None; operator.inputs.len()],
+                enabled: true,
             },
         );
         self.touch();
@@ -381,6 +387,7 @@ impl Workflow {
                 params: operator.default_params(),
                 position,
                 inputs: vec![None; operator.inputs.len()],
+                enabled: true,
             },
         );
         self.touch();
@@ -605,6 +612,26 @@ impl Workflow {
         Ok(())
     }
 
+    /// Enables or disables a node. Disabled nodes are saved with the workflow but skipped by the
+    /// executor. Setting the current state changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`WorkflowError::UnknownNode`] when the node does not exist.
+    pub fn set_enabled(&mut self, node: NodeId, enabled: bool) -> Result<(), WorkflowError> {
+        let current = self
+            .nodes
+            .get(&node)
+            .ok_or(WorkflowError::UnknownNode(node))?;
+        if current.enabled == enabled {
+            return Ok(());
+        }
+        self.record_edit();
+        self.nodes.get_mut(&node).expect("checked above").enabled = enabled;
+        self.touch();
+        Ok(())
+    }
+
     /// A canvas position for a node added without one: a column to the right of every existing
     /// node, so a pipeline built step by step reads from left to right.
     pub fn next_position(&self) -> [f32; 2] {
@@ -748,6 +775,7 @@ mod tests {
         assert_eq!(node.params().int("radius"), 2);
         assert_eq!(node.position(), [10.0, 20.0]);
         assert_eq!(node.inputs(), [None]);
+        assert!(node.is_enabled());
         assert_eq!(
             workflow.add_node("filter.nothing", [0.0, 0.0]),
             Err(WorkflowError::UnknownOperator("filter.nothing".into()))
@@ -923,6 +951,23 @@ mod tests {
 
         assert_eq!(workflow.edits(), edits + 1);
         assert_eq!(workflow.revision(), revision);
+    }
+
+    #[test]
+    fn enabling_a_node_changes_its_run_state_and_supports_undo() {
+        let mut workflow = Workflow::new();
+        let node = workflow.add_node("filter.mean", [0.0, 0.0]).unwrap();
+        let (revision, edits) = (workflow.revision(), workflow.edits());
+
+        workflow.set_enabled(node, false).unwrap();
+        assert!(!workflow.node(node).unwrap().is_enabled());
+        assert_eq!(workflow.revision(), revision + 1);
+        assert_eq!(workflow.edits(), edits + 1);
+
+        assert!(workflow.undo());
+        assert!(workflow.node(node).unwrap().is_enabled());
+        assert!(workflow.redo());
+        assert!(!workflow.node(node).unwrap().is_enabled());
     }
 
     #[test]

@@ -293,6 +293,7 @@ async fn the_agent_sees_what_the_user_built() {
     let nodes = state["graph"]["nodes"].as_array().unwrap();
     assert_eq!(nodes.len(), 2);
     assert_eq!(nodes[1]["operator"], json!("filter.mean"));
+    assert_eq!(nodes[1]["enabled"], json!(true));
     assert_eq!(nodes[1]["params"]["radius"], json!(5));
     assert_eq!(nodes[1]["inputs"], json!([{"node": 1, "port": 0}]));
     assert_eq!(

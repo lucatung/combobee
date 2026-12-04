@@ -49,6 +49,7 @@ struct Thumbnail {
 struct NodeTemplate {
     operator: &'static str,
     params: Params,
+    enabled: bool,
 }
 
 #[derive(Clone)]
@@ -67,6 +68,7 @@ struct Actions {
     moves: Vec<(NodeId, Vec2)>,
     pressed: Option<(NodeId, Press)>,
     edits: Vec<(NodeId, &'static str, ParamValue)>,
+    enabled: Vec<(NodeId, bool)>,
     deletes: Vec<NodeId>,
     disconnects: Vec<(NodeId, usize)>,
     connects: Vec<(Connection, NodeId, usize)>,
@@ -479,6 +481,15 @@ impl Canvas {
                     .extend((0..node.inputs().len()).map(|port| (id, port)));
                 ui.close();
             }
+            let enabled_label = if node.is_enabled() {
+                tr!("Disable", "禁用")
+            } else {
+                tr!("Enable", "启用")
+            };
+            if ui.button(enabled_label).clicked() {
+                actions.enabled.push((id, !node.is_enabled()));
+                ui.close();
+            }
             if ui.button(tr!("Delete", "删除")).clicked() {
                 actions.deletes.push(id);
                 ui.close();
@@ -544,7 +555,11 @@ impl Canvas {
             egui::Align2::LEFT_CENTER,
             localized(node.operator().title),
             egui::FontId::proportional(14.5),
-            theme::TEXT,
+            if node.is_enabled() {
+                theme::TEXT
+            } else {
+                theme::TEXT_FAINT
+            },
         );
 
         for port in 0..node.inputs().len() {
@@ -565,6 +580,15 @@ impl Canvas {
     ) {
         let id = node.id();
         let width = ui.available_width();
+        if !node.is_enabled() {
+            ui.label(
+                RichText::new(tr!("Disabled", "已禁用"))
+                    .small()
+                    .color(theme::TEXT_FAINT),
+            );
+            self.node_parameters(ui, node, actions, dialogs);
+            return;
+        }
         match report {
             Some(report) => match (&report.status, self.thumbnails.get(&id)) {
                 (NodeStatus::Done, Some(thumbnail)) => {
@@ -626,6 +650,17 @@ impl Canvas {
                 );
             }
         }
+        self.node_parameters(ui, node, actions, dialogs);
+    }
+
+    fn node_parameters(
+        &self,
+        ui: &mut Ui,
+        node: &Node,
+        actions: &mut Actions,
+        dialogs: &mut Dialogs,
+    ) {
+        let id = node.id();
         if !node.operator().params.is_empty() {
             ui.add_space(6.0);
             for definition in node.operator().params {
@@ -987,6 +1022,7 @@ impl Canvas {
             && actions.disconnects.is_empty()
             && actions.connects.is_empty()
             && actions.edits.is_empty()
+            && actions.enabled.is_empty()
             && actions.deletes.is_empty()
             && actions.adds.is_empty()
             && actions.templates.is_empty()
@@ -1026,6 +1062,9 @@ impl Canvas {
         for (node, name, value) in actions.edits {
             note(&mut errors, workflow.set_param(node, name, value));
         }
+        for (node, enabled) in actions.enabled {
+            note(&mut errors, workflow.set_enabled(node, enabled));
+        }
         for node in actions.deletes {
             note(&mut errors, workflow.remove_node(node));
         }
@@ -1060,6 +1099,7 @@ impl From<&Node> for NodeTemplate {
         Self {
             operator: node.operator().id,
             params: node.params().clone(),
+            enabled: node.is_enabled(),
         }
     }
 }
@@ -1084,6 +1124,7 @@ fn add_node_from_template(
     for (name, value) in template.params.iter() {
         workflow.set_param(id, name, value.clone())?;
     }
+    workflow.set_enabled(id, template.enabled)?;
     Ok(id)
 }
 
@@ -1252,6 +1293,7 @@ mod tests {
             .set_param(filter, "sigma", ParamValue::Float(4.0))
             .unwrap();
         workflow.connect_ports(source, 0, filter, 0).unwrap();
+        workflow.set_enabled(filter, false).unwrap();
         let template = NodeTemplate::from(workflow.node(filter).unwrap());
 
         let duplicate =
@@ -1262,5 +1304,6 @@ mod tests {
         assert_eq!(node.params().float("sigma"), 4.0);
         assert_eq!(node.position(), [178.0, 182.0]);
         assert!(node.inputs().iter().all(Option::is_none));
+        assert!(!node.is_enabled());
     }
 }

@@ -105,6 +105,8 @@ struct NodeRecord {
     id: NodeId,
     operator: String,
     position: [f32; 2],
+    #[serde(default = "enabled_by_default")]
+    enabled: bool,
     #[serde(default)]
     params: BTreeMap<String, ParamValue>,
     #[serde(default)]
@@ -148,6 +150,7 @@ pub fn to_json(workflow: &Workflow) -> String {
             id: node.id(),
             operator: node.operator().id.to_owned(),
             position: node.position(),
+            enabled: node.is_enabled(),
             params: node
                 .params()
                 .iter()
@@ -206,6 +209,9 @@ pub fn from_json(text: &str) -> Result<Workflow, DocumentError> {
     }
     workflow.reserve_ids_up_to(document.next_id);
     for record in document.nodes {
+        workflow
+            .set_enabled(record.id, record.enabled)
+            .map_err(DocumentError::Invalid)?;
         for (name, value) in record.params {
             workflow
                 .set_param(record.id, &name, value)
@@ -222,6 +228,10 @@ pub fn from_json(text: &str) -> Result<Workflow, DocumentError> {
     }
     workflow.clear_history();
     Ok(workflow)
+}
+
+fn enabled_by_default() -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -249,12 +259,13 @@ mod tests {
             .nodes()
             .map(|node| {
                 format!(
-                    "{} {} {:?} {:?} {:?}",
+                    "{} {} {:?} {:?} {:?} {}",
                     node.id(),
                     node.operator().id,
                     node.position(),
                     node.params(),
-                    node.inputs()
+                    node.inputs(),
+                    node.is_enabled()
                 )
             })
             .collect()
@@ -268,6 +279,18 @@ mod tests {
 
         assert_eq!(summary(&loaded), summary(&workflow));
         assert_eq!(loaded.edges().count(), 2);
+    }
+
+    #[test]
+    fn disabled_nodes_survive_saving_and_loading() {
+        let mut workflow = sample();
+        let node = workflow.nodes().nth(1).unwrap().id();
+        workflow.set_enabled(node, false).unwrap();
+
+        let loaded = from_json(&to_json(&workflow)).unwrap();
+
+        assert!(!loaded.node(node).unwrap().is_enabled());
+        assert_eq!(summary(&loaded), summary(&workflow));
     }
 
     #[test]
@@ -322,6 +345,7 @@ mod tests {
         let workflow = from_json(text).unwrap();
 
         assert_eq!(workflow.node(NodeId(1)).unwrap().params().int("radius"), 2);
+        assert!(workflow.node(NodeId(1)).unwrap().is_enabled());
     }
 
     #[test]
