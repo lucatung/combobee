@@ -21,7 +21,7 @@ use super::graph::{Connection, NodeId, Workflow, WorkflowError};
 use super::operator::ParamValue;
 
 /// The file extension, without the dot, of a saved workflow.
-pub const EXTENSION: &str = "combobee";
+pub const EXTENSION: &str = "combob";
 
 const FORMAT: &str = "combobee-workflow";
 const VERSION: u32 = 1;
@@ -284,7 +284,7 @@ mod tests {
             .map(|e| e.path())
             .filter(|p| p.extension().and_then(|s| s.to_str()) == Some(EXTENSION))
             .collect();
-        assert!(!entries.is_empty(), "expected sample .combobee workflows");
+        assert!(!entries.is_empty(), "expected sample .combob workflows");
         for path in entries {
             let workflow = load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let report = crate::Executor::new().run(&workflow);
