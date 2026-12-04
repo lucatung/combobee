@@ -2,7 +2,7 @@
 
 ## Introduction
 
-**Combo Bee** is a computer/machine vision platform written in Rust. It provides built-in vision operators and a desktop canvas for building image-processing workflows. You can also ask an optional AI agent to create and run workflows in natural language.
+**Combo Bee** is a computer vision platform written in Rust. It provides built-in vision operators and a desktop canvas for building image-processing workflows. You can also ask an optional AI agent to create and run workflows in natural language.
 
 ## Features
 
@@ -34,6 +34,12 @@ With the agent:
 
 1. Open the **Agent** tab, choose a provider and model, and click **Connect**.
 2. Enter "Blur a random image with a Gaussian filter and run it" and press **Enter**. The agent will build and run the workflow for you.
+
+### Open an Existing Workflow
+
+1. Click the **Open** button in the toolbar.
+2. Select a `.combob` file from the `examples` directory, such as `examples/2d-gaussian-blur.combob`.
+3. Click **Run** to execute the workflow.
 
 ## Documentation
 

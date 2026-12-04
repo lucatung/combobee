@@ -1,0 +1,29 @@
+{
+  "format": "combobee-workflow",
+  "version": 1,
+  "next_id": 2,
+  "nodes": [
+    {
+      "id": 1,
+      "operator": "source.random",
+      "position": [80.0, 120.0],
+      "params": {
+        "channels": 3,
+        "height": 128,
+        "sample_type": "u8",
+        "seed": 42,
+        "width": 128
+      },
+      "inputs": []
+    },
+    {
+      "id": 2,
+      "operator": "filter.gaussian",
+      "position": [380.0, 120.0],
+      "params": {
+        "sigma": 1.5
+      },
+      "inputs": [1]
+    }
+  ]
+}

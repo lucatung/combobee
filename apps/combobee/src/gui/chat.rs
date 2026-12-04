@@ -136,15 +136,11 @@ impl Chat {
     /// What the transcript shows before the first message. With a session open it offers example
     /// prompts, which fill the composer when clicked.
     fn empty_state(&mut self, ui: &mut Ui) {
-        const EXAMPLES: [combobee_workflow::LocalizedText; 3] = [
+        const EXAMPLES: [combobee_workflow::LocalizedText; 2] = [
             lt!("What operators are available?", "有哪些可用的算子？"),
             lt!(
                 "Blur a random image with a Gaussian filter and run it",
                 "用高斯滤波模糊一张随机图像并运行"
-            ),
-            lt!(
-                "Add a median filter after the source and show me the statistics",
-                "在图像源后添加中值滤波，并显示统计结果"
             ),
         ];
         ui.add_space(36.0);
