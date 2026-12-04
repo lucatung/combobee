@@ -12,15 +12,16 @@ use std::collections::{BTreeSet, HashMap};
 
 use combobee_utils::i18n::{localized, tr, tr_text, trf};
 use combobee_workflow::{
-    Connection, Node, NodeId, NodeReport, NodeStatus, ParamValue, Report, Workbench, Workflow,
-    WorkflowError,
+    Connection, Node, NodeId, NodeReport, NodeStatus, ParamValue, Params, Report, Workbench,
+    Workflow, WorkflowError,
 };
 use egui::emath::TSTransform;
 use egui::epaint::{CubicBezierShape, PathStroke, RectShape};
+use egui::text_selection::LabelSelectionState;
 use egui::{
-    Align, Color32, ColorImage, Context, CornerRadius, DragAndDrop, Frame, Key, LayerId, Layout,
-    Margin, Modifiers, PointerButton, Pos2, Rect, Response, RichText, Sense, Shape, StrokeKind,
-    TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align, Color32, ColorImage, Context, CornerRadius, DragAndDrop, Event, Frame, Key, LayerId,
+    Layout, Margin, Modifiers, PointerButton, Pos2, Rect, Response, RichText, Sense, Shape,
+    StrokeKind, TextureHandle, TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 use super::dialogs::Dialogs;
@@ -38,9 +39,16 @@ const MAX_ZOOM: f32 = 1.5;
 const GRID_SPACING: f32 = 28.0;
 /// A wire dropped within this many canvas units of an input port connects to it.
 const SNAP_DISTANCE: f32 = 26.0;
+const NODE_CLIPBOARD_TEXT: &str = "\u{1}combobee:node";
 
 struct Thumbnail {
     texture: TextureHandle,
+}
+
+#[derive(Clone)]
+struct NodeTemplate {
+    operator: &'static str,
+    params: Params,
 }
 
 #[derive(Clone)]
@@ -63,6 +71,7 @@ struct Actions {
     disconnects: Vec<(NodeId, usize)>,
     connects: Vec<(Connection, NodeId, usize)>,
     adds: Vec<(&'static str, Pos2)>,
+    templates: Vec<(NodeTemplate, Pos2)>,
     /// Image files dropped from the desktop, each with where it landed.
     files: Vec<(Pos2, String)>,
     history_started: bool,
@@ -89,6 +98,7 @@ pub struct Canvas {
     marquee: Option<Marquee>,
     /// The node and output port a wire being dragged started from.
     wire: Option<Connection>,
+    clipboard: Option<NodeTemplate>,
     /// The size each node had last frame, used to hit-test before this frame's layout.
     sizes: HashMap<NodeId, Vec2>,
     thumbnails: HashMap<NodeId, Thumbnail>,
@@ -108,6 +118,7 @@ impl Canvas {
             primary: None,
             marquee: None,
             wire: None,
+            clipboard: None,
             sizes: HashMap::new(),
             thumbnails: HashMap::new(),
             thumbnails_sequence: 0,
@@ -221,7 +232,7 @@ impl Canvas {
             self.selection.clear();
             self.primary = None;
         }
-        self.keyboard(&ctx, outer, &mut actions);
+        self.keyboard(&ctx, bench.workflow(), outer, &mut actions);
         notice.or(self.apply(bench, actions))
     }
 
@@ -453,6 +464,15 @@ impl Canvas {
             actions.pressed = Some((id, Press::Click { additive: false }));
         }
         body.context_menu(|ui| {
+            if ui.button(tr!("Duplicate", "创建副本")).clicked() {
+                let [x, y] = node.position();
+                let at = pos2(
+                    x + NODE_WIDTH / 2.0 + GRID_SPACING,
+                    y + HEADER_HEIGHT / 2.0 + GRID_SPACING,
+                );
+                actions.templates.push((NodeTemplate::from(node), at));
+                ui.close();
+            }
             if ui.button(tr!("Disconnect inputs", "断开输入")).clicked() {
                 actions
                     .disconnects
@@ -864,16 +884,40 @@ impl Canvas {
         }
     }
 
-    fn keyboard(&mut self, ctx: &Context, outer: Rect, actions: &mut Actions) {
-        if ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        let (delete, fit) = ctx.input(|input| {
+    fn keyboard(&mut self, ctx: &Context, workflow: &Workflow, outer: Rect, actions: &mut Actions) {
+        let (copy, paste_node, delete, fit) = ctx.input_mut(|input| {
             (
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::Copy)),
+                input.events.iter().any(
+                    |event| matches!(event, Event::Paste(text) if text == NODE_CLIPBOARD_TEXT),
+                ),
                 input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
                 input.key_pressed(Key::F) && input.modifiers == Modifiers::NONE,
             )
         });
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let has_label_selection = ctx.plugin::<LabelSelectionState>().lock().has_selection();
+        if copy
+            && !has_label_selection
+            && let Some(node) = self.primary().and_then(|id| workflow.node(id))
+        {
+            self.clipboard = Some(NodeTemplate::from(node));
+            ctx.copy_text(NODE_CLIPBOARD_TEXT.to_owned());
+        }
+        if paste_node
+            && !has_label_selection
+            && let Some(template) = self.clipboard.clone()
+            && let Some(pointer) = ctx
+                .input(|input| input.pointer.latest_pos())
+                .filter(|pointer| outer.contains(*pointer))
+        {
+            actions.templates.push((template, self.to_scene(pointer)));
+        }
         if delete {
             actions.deletes.extend(self.selection.iter().copied());
         }
@@ -888,6 +932,23 @@ impl Canvas {
             .workflow_mut()
             .add_node(operator, [position.x, position.y])
         {
+            Ok(id) => {
+                self.selection = BTreeSet::from([id]);
+                self.primary = Some(id);
+                self.z_order.push(id);
+                None
+            }
+            Err(error) => Some(error.to_string()),
+        }
+    }
+
+    fn add_template(
+        &mut self,
+        bench: &mut Workbench,
+        template: NodeTemplate,
+        at: Pos2,
+    ) -> Option<String> {
+        match add_node_from_template(bench.workflow_mut(), &template, at) {
             Ok(id) => {
                 self.selection = BTreeSet::from([id]);
                 self.primary = Some(id);
@@ -928,6 +989,7 @@ impl Canvas {
             && actions.edits.is_empty()
             && actions.deletes.is_empty()
             && actions.adds.is_empty()
+            && actions.templates.is_empty()
             && actions.files.is_empty());
         let began_edit = (has_graph_actions
             || actions.history_started
@@ -970,6 +1032,9 @@ impl Canvas {
         for (operator, at) in actions.adds {
             errors.extend(self.add_node(bench, operator, at));
         }
+        for (template, at) in actions.templates {
+            errors.extend(self.add_template(bench, template, at));
+        }
         for (at, path) in actions.files {
             errors.extend(self.add_node(bench, "source.file", at));
             if let Some(id) = self.primary {
@@ -990,6 +1055,15 @@ impl Canvas {
     }
 }
 
+impl From<&Node> for NodeTemplate {
+    fn from(node: &Node) -> Self {
+        Self {
+            operator: node.operator().id,
+            params: node.params().clone(),
+        }
+    }
+}
+
 fn note(errors: &mut Vec<String>, result: Result<(), WorkflowError>) {
     if let Err(error) = result {
         errors.push(error.to_string());
@@ -998,6 +1072,19 @@ fn note(errors: &mut Vec<String>, result: Result<(), WorkflowError>) {
 
 fn workflow_is_empty(workflow: &Workflow) -> bool {
     workflow.is_empty()
+}
+
+fn add_node_from_template(
+    workflow: &mut Workflow,
+    template: &NodeTemplate,
+    at: Pos2,
+) -> Result<NodeId, WorkflowError> {
+    let position = at - vec2(NODE_WIDTH / 2.0, HEADER_HEIGHT / 2.0);
+    let id = workflow.add_node(template.operator, [position.x, position.y])?;
+    for (name, value) in template.params.iter() {
+        workflow.set_param(id, name, value.clone())?;
+    }
+    Ok(id)
 }
 
 fn nodes_in_rect(
@@ -1154,5 +1241,26 @@ mod tests {
         );
 
         assert_eq!(selected, BTreeSet::from([node]));
+    }
+
+    #[test]
+    fn a_node_template_copies_parameters_without_connections() {
+        let mut workflow = Workflow::new();
+        let source = workflow.add_node("source.random", [0.0, 0.0]).unwrap();
+        let filter = workflow.add_node("filter.gaussian", [100.0, 80.0]).unwrap();
+        workflow
+            .set_param(filter, "sigma", ParamValue::Float(4.0))
+            .unwrap();
+        workflow.connect_ports(source, 0, filter, 0).unwrap();
+        let template = NodeTemplate::from(workflow.node(filter).unwrap());
+
+        let duplicate =
+            add_node_from_template(&mut workflow, &template, pos2(300.0, 200.0)).unwrap();
+        let node = workflow.node(duplicate).unwrap();
+
+        assert_eq!(node.operator().id, "filter.gaussian");
+        assert_eq!(node.params().float("sigma"), 4.0);
+        assert_eq!(node.position(), [178.0, 182.0]);
+        assert!(node.inputs().iter().all(Option::is_none));
     }
 }
