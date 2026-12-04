@@ -1,17 +1,17 @@
 {
   "format": "combobee-workflow",
   "version": 1,
-  "next_id": 7,
+  "next_id": 8,
   "nodes": [
     {
       "id": 1,
       "operator": "source.cloud_synthetic",
       "position": [80.0, 120.0],
       "params": {
-        "count": 2000,
-        "noise_std": 0.02,
-        "seed": 7,
-        "shape": "plane",
+        "count": 3000,
+        "noise_std": 0.03,
+        "seed": 11,
+        "shape": "sphere",
         "size": 10.0
       },
       "inputs": []
@@ -21,7 +21,7 @@
       "operator": "cloud.voxel_downsample",
       "position": [380.0, 120.0],
       "params": {
-        "voxel_size": 0.25
+        "voxel_size": 0.2
       },
       "inputs": [1]
     },
@@ -37,44 +37,49 @@
     },
     {
       "id": 4,
-      "operator": "cloud.fit_plane",
+      "operator": "cloud.fit_sphere",
       "position": [980.0, 120.0],
       "params": {
-        "distance_threshold": 0.1,
-        "max_iterations": 200,
-        "seed": 1
+        "distance_threshold": 0.12,
+        "max_iterations": 400,
+        "seed": 3
       },
       "inputs": [3]
     },
     {
       "id": 5,
-      "operator": "cloud.distance_to_plane",
+      "operator": "stats.point_cloud",
       "position": [1280.0, 60.0],
-      "params": {
-        "d": 0.0,
-        "nx": 0.0,
-        "ny": 0.0,
-        "nz": 1.0
-      },
+      "params": {},
       "inputs": [4]
     },
     {
       "id": 6,
       "operator": "stats.point_cloud",
-      "position": [1580.0, 60.0],
+      "position": [1280.0, 260.0],
       "params": {},
-      "inputs": [5]
+      "inputs": [
+        {
+          "node": 4,
+          "port": 1
+        }
+      ]
     },
     {
       "id": 7,
-      "operator": "convert.cloud_to_heightmap",
-      "position": [1580.0, 260.0],
+      "operator": "inspect.threshold_check",
+      "position": [1580.0, 60.0],
       "params": {
-        "height": 64,
-        "mode": "mean",
-        "width": 64
+        "max_limit": 5.1,
+        "metric": "radius",
+        "min_limit": 4.9
       },
-      "inputs": [5]
+      "inputs": [
+        {
+          "node": 4,
+          "port": 2
+        }
+      ]
     }
   ]
 }
