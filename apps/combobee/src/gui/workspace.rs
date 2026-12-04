@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use combobee_agent::event::WakeCallback;
-use combobee_utils::i18n::{Language, tr, tr_text};
+use combobee_utils::i18n::{Language, tr};
 use combobee_workflow::{EngineState, ParamValue, Workbench, Workflow};
 use egui::{
     Align, CentralPanel, Frame, Key, KeyboardShortcut, Layout, Margin, Modifiers, Panel, RichText,
@@ -503,16 +503,12 @@ impl Workspace {
             ui.label(small(format!("{} fps", self.fps)));
             if let Some((message, _)) = &self.notice {
                 ui.label(small("·".into()));
-                ui.label(
-                    RichText::new(tr_text(message))
-                        .small()
-                        .color(theme::WARNING),
-                );
+                ui.label(RichText::new(message).small().color(theme::WARNING));
             }
-            if !self.chat.status.is_empty() {
+            if let Some(status) = &self.chat.status {
                 ui.label(small("·".into()));
                 ui.label(
-                    RichText::new(tr_text(&self.chat.status))
+                    RichText::new(status.render())
                         .small()
                         .color(theme::TEXT_DIM),
                 );

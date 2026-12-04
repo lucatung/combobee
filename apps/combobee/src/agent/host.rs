@@ -21,7 +21,7 @@ use combobee_agent::cancellation::Cancellation;
 use combobee_agent::event::WakeCallback;
 use combobee_agent::model::{GenerationSettings, ModelProvider, ProviderStatus};
 use combobee_agent::runtime::{Runtime, RuntimeConfig, Spawner};
-use combobee_utils::i18n::{tr, trf};
+use combobee_utils::i18n::{LocalizedDynamicText, LocalizedText, localized_error, lt};
 
 use crate::config::AppConfig;
 
@@ -159,8 +159,8 @@ pub type ModelLoader =
 
 /// A finished background operation, tagged with the session or provider it belongs to.
 enum Completion {
-    Turn(String, Result<String, String>),
-    Check(String, Result<String, String>),
+    Turn(String, Result<TurnStatus, (TurnStatus, String)>),
+    Check(String, Result<Option<ProviderStatus>, String>),
     Models(u64, ProviderChoice, Result<Option<Vec<String>>, String>),
     ContextWindow(ProviderChoice, String, usize),
 }
@@ -182,14 +182,14 @@ pub struct AgentHost {
     /// ID of the open session, which belongs to the runtime currently held.
     pub session: Option<String>,
     /// The latest turn outcome or error, shown under the composer.
-    pub status: String,
-    pub provider_status: String,
+    pub status: Option<LocalizedDynamicText>,
+    pub provider_status: LocalizedDynamicText,
     /// Whether a connection check is in flight.
     pub checking: bool,
     /// The model IDs the selected provider reported, for the chat panel's picker.
     pub models: Vec<String>,
     /// A message about the latest model-list request, shown under the picker.
-    pub models_status: String,
+    pub models_status: Option<LocalizedDynamicText>,
     /// Whether a model-list request is in flight.
     pub loading_models: bool,
     /// The provider the model list belongs to, so stale answers are ignored.
@@ -258,11 +258,11 @@ impl AgentHost {
             config,
             discovered_context: HashMap::new(),
             session: None,
-            status: String::new(),
-            provider_status: tr!("Not connected (no turns sent)", "未连接（尚未发送请求）").into(),
+            status: None,
+            provider_status: lt!("Not connected (no turns sent)", "未连接（尚未发送请求）").into(),
             checking: false,
             models: Vec::new(),
-            models_status: String::new(),
+            models_status: None,
             loading_models: false,
             models_for: None,
             models_request: 0,
@@ -322,7 +322,7 @@ impl AgentHost {
         self.models_for = Some(choice);
         self.models.clear();
         self.loading_models = true;
-        self.models_status = tr!("Loading models...", "正在加载模型…").into();
+        self.models_status = Some(lt!("Loading models...", "正在加载模型…").into());
         let sender = self.sender.clone();
         let wake = self.wake.clone();
         let loader = self.loader.clone();
@@ -396,12 +396,14 @@ impl AgentHost {
         // old runtime is shut down last, once nothing can route new requests to it.
         let replaced = self.runtime.replace(runtime);
         let previous = self.session.replace(id);
-        self.status = tr!(
-            "Session opened. Check connection or send a message.",
-            "会话已建立。请检测连接或发送消息。"
-        )
-        .into();
-        self.provider_status = tr!("Not checked", "未检测").into();
+        self.status = Some(
+            lt!(
+                "Session opened. Check connection or send a message.",
+                "会话已建立。请检测连接或发送消息。"
+            )
+            .into(),
+        );
+        self.provider_status = lt!("Not checked", "未检测").into();
         if let (Some(previous), Some(replaced)) = (previous, replaced) {
             let _ = replaced.close_session(&previous);
             let _ = replaced.shutdown();
@@ -424,9 +426,9 @@ impl AgentHost {
             let _ = runtime.close_session(&session);
             let _ = runtime.shutdown();
         }
-        self.status = tr!("Disconnected.", "已断开连接。").into();
+        self.status = Some(lt!("Disconnected.", "已断开连接。").into());
         self.provider_status =
-            tr!("Not connected (no turns sent)", "未连接（尚未发送请求）").into();
+            lt!("Not connected (no turns sent)", "未连接（尚未发送请求）").into();
         Ok(())
     }
 
@@ -490,11 +492,11 @@ impl AgentHost {
         self.executor.spawn_blocking(move || {
             let result = handle
                 .outcome()
-                .map_err(|error| error.to_string())
-                .and_then(|outcome| match &outcome.error {
-                    Some(error) => Err(format!("{}: {error}", turn_status_text(outcome.status))),
-                    None => Ok(turn_status_text(outcome.status)),
-                });
+                .map_err(|error| (TurnStatus::Failed, error.to_string()));
+            let result = result.and_then(|outcome| match &outcome.error {
+                Some(error) => Err((outcome.status, error.to_string())),
+                None => Ok(outcome.status),
+            });
             publish(&sender, &wake, Completion::Turn(session, result));
         });
         Ok(())
@@ -520,13 +522,12 @@ impl AgentHost {
         let runtime = self.runtime.clone().ok_or("Connect a provider first")?;
         let session = self.session.clone().ok_or("Connect a provider first")?;
         self.checking = true;
-        self.provider_status = tr!("Checking...", "正在检测…").into();
+        self.provider_status = lt!("Checking...", "正在检测…").into();
         let sender = self.sender.clone();
         let wake = self.wake.clone();
         self.executor.spawn_blocking(move || {
             let result = runtime
                 .check_provider(&session)
-                .map(provider_status_text)
                 .map_err(|error| error.to_string());
             publish(&sender, &wake, Completion::Check(session, result));
         });
@@ -539,11 +540,11 @@ impl AgentHost {
             match completion {
                 Completion::Turn(session, result) if self.session.as_ref() == Some(&session) => {
                     self.turn = None;
-                    self.status = report(result);
+                    self.status = Some(turn_status_text(result));
                 }
                 Completion::Check(session, result) if self.session.as_ref() == Some(&session) => {
                     self.checking = false;
-                    self.provider_status = report(result);
+                    self.provider_status = provider_status_text(result);
                 }
                 Completion::ContextWindow(choice, model, context_window) => {
                     self.discovered_context
@@ -556,23 +557,27 @@ impl AgentHost {
                     match result {
                         Ok(None) => {
                             self.models.clear();
-                            self.models_status =
-                                tr!("The provider cannot list models", "服务商不支持列出模型")
-                                    .into();
+                            self.models_status = Some(
+                                lt!("The provider cannot list models", "服务商不支持列出模型")
+                                    .into(),
+                            );
                         }
                         Ok(Some(models)) if models.is_empty() => {
                             self.models.clear();
-                            self.models_status =
-                                tr!("The provider listed no models", "服务商未列出任何模型").into();
+                            self.models_status = Some(
+                                lt!("The provider listed no models", "服务商未列出任何模型").into(),
+                            );
                         }
                         Ok(Some(models)) => {
-                            self.models_status = model_count(models.len());
+                            self.models_status = Some(model_count(models.len()));
                             self.models = models;
                         }
                         Err(error) => {
                             self.models.clear();
-                            self.models_status =
-                                trf!("Models: {0}", "模型：{0}", &[error.as_str()]);
+                            self.models_status = Some(LocalizedDynamicText::new(
+                                lt!("Models: {0}", "模型：{0}"),
+                                vec![error],
+                            ));
                         }
                     }
                 }
@@ -592,54 +597,74 @@ fn publish(sender: &mpsc::Sender<Completion>, wake: &WakeCallback, completion: C
     wake();
 }
 
-fn report(result: Result<String, String>) -> String {
+fn turn_status_text(result: Result<TurnStatus, (TurnStatus, String)>) -> LocalizedDynamicText {
     match result {
-        Ok(message) => message,
-        Err(error) => {
+        Ok(status) => turn_status(status).into(),
+        Err((status, error)) => {
             eprintln!("{error}");
-            format!("Error: {error}")
+            let template = match status {
+                TurnStatus::Running => lt!("Error: Running: {0}", "错误：运行中：{0}"),
+                TurnStatus::Succeeded => lt!("Error: Succeeded: {0}", "错误：成功：{0}"),
+                TurnStatus::Failed => lt!("Error: Failed: {0}", "错误：失败：{0}"),
+                TurnStatus::Cancelled => lt!("Error: Cancelled: {0}", "错误：已取消：{0}"),
+                TurnStatus::TimedOut => lt!("Error: TimedOut: {0}", "错误：已超时：{0}"),
+                TurnStatus::BudgetExceeded => {
+                    lt!("Error: BudgetExceeded: {0}", "错误：超出预算：{0}")
+                }
+            };
+            LocalizedDynamicText::new(template, vec![error])
         }
     }
 }
 
-fn model_count(count: usize) -> String {
+fn model_count(count: usize) -> LocalizedDynamicText {
     if count == 1 {
-        tr!("1 model listed", "已列出 1 个模型").into()
+        lt!("1 model listed", "已列出 1 个模型").into()
     } else {
-        let count = count.to_string();
-        trf!("{0} models listed", "已列出 {0} 个模型", &[&count])
+        LocalizedDynamicText::new(
+            lt!("{0} models listed", "已列出 {0} 个模型"),
+            vec![count.to_string()],
+        )
     }
 }
 
 /// The interface text for how a turn ended.
-fn turn_status_text(status: TurnStatus) -> String {
+fn turn_status(status: TurnStatus) -> LocalizedText {
     match status {
-        TurnStatus::Running => tr!("Running", "运行中"),
-        TurnStatus::Succeeded => tr!("Succeeded", "成功"),
-        TurnStatus::Failed => tr!("Failed", "失败"),
-        TurnStatus::Cancelled => tr!("Cancelled", "已取消"),
-        TurnStatus::TimedOut => tr!("TimedOut", "已超时"),
-        TurnStatus::BudgetExceeded => tr!("BudgetExceeded", "超出预算"),
+        TurnStatus::Running => lt!("Running", "运行中"),
+        TurnStatus::Succeeded => lt!("Succeeded", "成功"),
+        TurnStatus::Failed => lt!("Failed", "失败"),
+        TurnStatus::Cancelled => lt!("Cancelled", "已取消"),
+        TurnStatus::TimedOut => lt!("TimedOut", "已超时"),
+        TurnStatus::BudgetExceeded => lt!("BudgetExceeded", "超出预算"),
     }
-    .into()
 }
 
 /// The interface text for a provider health check result.
 ///
 /// `None` means the provider adapter has no health check to run.
-fn provider_status_text(status: Option<ProviderStatus>) -> String {
-    match status {
-        Some(ProviderStatus::Ready) => tr!("Ready", "可用").into(),
-        Some(ProviderStatus::Unreachable) => tr!("Unreachable", "无法连接").into(),
-        Some(ProviderStatus::Unauthorized) => tr!("Unauthorized", "认证失败").into(),
-        Some(ProviderStatus::ModelMissing) => tr!("ModelMissing", "模型不存在").into(),
-        Some(ProviderStatus::RateLimited) => tr!("RateLimited", "请求过于频繁").into(),
-        None => tr!("Not checked", "未检测").into(),
+fn provider_status_text(result: Result<Option<ProviderStatus>, String>) -> LocalizedDynamicText {
+    match result {
+        Ok(status) => match status {
+            Some(ProviderStatus::Ready) => lt!("Ready", "可用"),
+            Some(ProviderStatus::Unreachable) => lt!("Unreachable", "无法连接"),
+            Some(ProviderStatus::Unauthorized) => lt!("Unauthorized", "认证失败"),
+            Some(ProviderStatus::ModelMissing) => lt!("ModelMissing", "模型不存在"),
+            Some(ProviderStatus::RateLimited) => lt!("RateLimited", "请求过于频繁"),
+            None => lt!("Not checked", "未检测"),
+        }
+        .into(),
+        Err(error) => {
+            eprintln!("{error}");
+            localized_error(error)
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use combobee_utils::i18n::Language;
+
     use super::*;
 
     fn host() -> (AgentHost, tokio::runtime::Runtime) {
@@ -658,7 +683,7 @@ mod tests {
         host.models_for = Some(ProviderChoice::Ollama);
         host.models_request = 2;
         host.loading_models = true;
-        host.models_status = "Loading models...".into();
+        host.models_status = Some(lt!("Loading models...", "正在加载模型…").into());
 
         host.sender
             .send(Completion::Models(
@@ -681,7 +706,10 @@ mod tests {
         host.poll();
         assert_eq!(host.models, ["current"]);
         assert!(!host.loading_models);
-        assert_eq!(host.models_status, "1 model listed");
+        assert_eq!(
+            host.models_status,
+            Some(lt!("1 model listed", "已列出 1 个模型").into())
+        );
     }
 
     #[test]
@@ -695,6 +723,94 @@ mod tests {
             .send(Completion::Models(1, ProviderChoice::Ollama, Ok(None)))
             .unwrap();
         host.poll();
-        assert_eq!(host.models_status, "The provider cannot list models");
+        assert_eq!(
+            host.models_status,
+            Some(lt!("The provider cannot list models", "服务商不支持列出模型").into())
+        );
+    }
+
+    #[test]
+    fn host_completion_errors_keep_their_details_as_errors() {
+        let (mut host, _executor) = host();
+        host.session = Some("session".into());
+        host.checking = true;
+        host.sender
+            .send(Completion::Check(
+                "session".into(),
+                Err("connection failed".into()),
+            ))
+            .unwrap();
+        host.sender
+            .send(Completion::Turn(
+                "session".into(),
+                Err((TurnStatus::Failed, "turn failed".into())),
+            ))
+            .unwrap();
+        host.poll();
+
+        assert!(!host.checking);
+        assert_eq!(
+            host.provider_status,
+            localized_error("connection failed".into())
+        );
+        assert_eq!(
+            host.status,
+            Some(LocalizedDynamicText::new(
+                lt!("Error: Failed: {0}", "错误：失败：{0}"),
+                vec!["turn failed".into()]
+            ))
+        );
+    }
+
+    #[test]
+    fn model_statuses_keep_translations_and_arguments() {
+        let (mut host, _executor) = host();
+        host.models_for = Some(ProviderChoice::Ollama);
+        host.models_request = 1;
+
+        for (result, expected) in [
+            (
+                Ok(Some(vec!["first".into(), "second".into()])),
+                LocalizedDynamicText::new(
+                    lt!("{0} models listed", "已列出 {0} 个模型"),
+                    vec!["2".into()],
+                ),
+            ),
+            (
+                Ok(Some(vec![])),
+                lt!("The provider listed no models", "服务商未列出任何模型").into(),
+            ),
+            (
+                Err("connection failed".into()),
+                LocalizedDynamicText::new(
+                    lt!("Models: {0}", "模型：{0}"),
+                    vec!["connection failed".into()],
+                ),
+            ),
+        ] {
+            host.sender
+                .send(Completion::Models(1, ProviderChoice::Ollama, result))
+                .unwrap();
+            host.poll();
+            assert_eq!(host.models_status, Some(expected));
+        }
+    }
+
+    #[test]
+    fn stored_statuses_follow_language_changes() {
+        Language::English.set();
+        let host_status = turn_status_text(Ok(TurnStatus::Succeeded));
+        let provider_status = provider_status_text(Ok(Some(ProviderStatus::Ready)));
+        let error_status = turn_status_text(Err((TurnStatus::Failed, "connection failed".into())));
+
+        assert_eq!(host_status.render(), "Succeeded");
+        assert_eq!(provider_status.render(), "Ready");
+        assert_eq!(error_status.render(), "Error: Failed: connection failed");
+
+        Language::Chinese.set();
+        assert_eq!(host_status.render(), "成功");
+        assert_eq!(provider_status.render(), "可用");
+        assert_eq!(error_status.render(), "错误：失败：connection failed");
+        Language::English.set();
     }
 }

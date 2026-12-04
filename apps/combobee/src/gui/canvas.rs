@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use combobee_utils::i18n::{localized, tr, tr_text, trf};
+use combobee_utils::i18n::{localized, tr, trf};
 use combobee_workflow::{
     Connection, Node, NodeId, NodeReport, NodeStatus, ParamValue, Params, Report, Workbench,
     Workflow, WorkflowError,
@@ -611,10 +611,10 @@ impl Canvas {
                     );
                 }
                 (NodeStatus::Failed(message), _) => {
-                    message_box(ui, &tr_text(message), theme::ERROR, theme::ERROR_WASH);
+                    message_box(ui, message, theme::ERROR, theme::ERROR_WASH);
                 }
                 (NodeStatus::Blocked(message), _) => {
-                    message_box(ui, &tr_text(message), theme::WARNING, theme::WARNING_WASH);
+                    message_box(ui, message, theme::WARNING, theme::WARNING_WASH);
                 }
                 (NodeStatus::Skipped, _) => {
                     ui.label(

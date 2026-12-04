@@ -6,7 +6,7 @@
 //! Images are converted to display pixels here, on the UI thread, only for the selected node and
 //! only when its report changes, so a large image cannot make the interface sluggish.
 
-use combobee_utils::i18n::{localized, tr, tr_text, trf};
+use combobee_utils::i18n::{localized, tr, trf};
 use combobee_vision::image::Image;
 use combobee_vision::preview::{self, DisplayRange};
 use combobee_workflow::{
@@ -315,8 +315,8 @@ impl Inspector {
                     theme::OK,
                 )
             }
-            NodeStatus::Failed(message) => (tr_text(message).into_owned(), theme::ERROR),
-            NodeStatus::Blocked(message) => (tr_text(message).into_owned(), theme::WARNING),
+            NodeStatus::Failed(message) => (message.clone(), theme::ERROR),
+            NodeStatus::Blocked(message) => (message.clone(), theme::WARNING),
             NodeStatus::Skipped => (tr!("Skipped", "已跳过").into(), theme::TEXT_DIM),
             NodeStatus::Ended => (
                 tr!("The source has no more frames.", "源已没有更多帧。").into(),

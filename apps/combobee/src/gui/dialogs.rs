@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use combobee_agent::event::WakeCallback;
-use combobee_utils::i18n::{tr_text, trf};
+use combobee_utils::i18n::trf;
 use combobee_workflow::{NodeId, PathKind};
 use rfd::AsyncFileDialog;
 use tokio::runtime::Handle;
@@ -148,7 +148,7 @@ impl Dialogs {
 }
 
 fn picker_title(kind: PathKind, label: &str) -> String {
-    let lowered = tr_text(label).to_lowercase();
+    let lowered = label.to_lowercase();
     match kind {
         PathKind::SaveFile => trf!("Save {0}", "保存{0}", &[&lowered]),
         _ => trf!("Choose {0}", "选择{0}", &[&lowered]),

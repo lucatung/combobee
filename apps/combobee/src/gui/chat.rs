@@ -12,7 +12,7 @@ use egui::{
 
 use combobee::agent::dispatch::Dispatcher;
 use combobee::agent::host::{AgentHost, ProviderChoice};
-use combobee_utils::i18n::{localized, lt, tr, tr_text};
+use combobee_utils::i18n::{LocalizedDynamicText, localized, localized_error, lt, tr};
 use combobee_workflow::Workbench;
 
 use super::theme;
@@ -34,7 +34,7 @@ pub struct Chat {
     /// The chat composer's text.
     input: String,
     /// A transient status message, such as the outcome of a connect.
-    pub status: String,
+    pub status: Option<LocalizedDynamicText>,
 }
 
 impl Chat {
@@ -55,7 +55,7 @@ impl Chat {
             connected: None,
             settings_open: true,
             input: String::new(),
-            status: String::new(),
+            status: None,
         }
     }
 
@@ -289,11 +289,13 @@ impl Chat {
                             });
                     });
                 });
-                ui.label(
-                    RichText::new(tr_text(&self.host.models_status))
-                        .small()
-                        .color(theme::TEXT_FAINT),
-                );
+                if let Some(status) = &self.host.models_status {
+                    ui.label(
+                        RichText::new(status.render())
+                            .small()
+                            .color(theme::TEXT_FAINT),
+                    );
+                }
             }
         });
         ui.add_space(2.0);
@@ -307,10 +309,10 @@ impl Chat {
                 match self.host.connect_environment(self.provider, &self.model) {
                     Ok(()) => {
                         self.connected = Some((self.provider, self.model.clone()));
-                        self.status = tr!("Session opened", "会话已建立").into();
+                        self.status = Some(lt!("Session opened", "会话已建立").into());
                         self.settings_open = false;
                     }
-                    Err(error) => self.status = format!("Error: {error}"),
+                    Err(error) => self.status = Some(localized_error(error)),
                 }
             }
             if ui
@@ -322,7 +324,7 @@ impl Chat {
             {
                 match self.host.disconnect() {
                     Ok(()) => self.connected = None,
-                    Err(error) => self.status = format!("Error: {error}"),
+                    Err(error) => self.status = Some(localized_error(error)),
                 }
             }
             if ui
@@ -337,11 +339,11 @@ impl Chat {
                 .clicked()
                 && let Err(error) = self.host.check()
             {
-                self.status = format!("Error: {error}");
+                self.status = Some(localized_error(error));
             }
         });
         if self.connected.is_some() {
-            ui.label(RichText::new(tr_text(&self.host.provider_status)).color(theme::TEXT_DIM));
+            ui.label(RichText::new(self.host.provider_status.render()).color(theme::TEXT_DIM));
         }
         let note = match &self.connected {
             Some((choice, _)) => localized(connection_warning(*choice)),
@@ -405,12 +407,12 @@ impl Chat {
         if send && !self.input.trim().is_empty() {
             match self.host.send(self.input.clone()) {
                 Ok(()) => self.input.clear(),
-                Err(error) => self.status = format!("Error: {error}"),
+                Err(error) => self.status = Some(localized_error(error)),
             }
         }
-        if !self.host.status.is_empty() {
+        if let Some(status) = &self.host.status {
             ui.label(
-                RichText::new(tr_text(&self.host.status))
+                RichText::new(status.render())
                     .small()
                     .color(theme::TEXT_DIM),
             );
@@ -478,7 +480,7 @@ fn transcript_turn(ui: &mut Ui, turn: &TurnRecord) {
         transcript_message(ui, message);
     }
     if let Some(error) = &turn.error {
-        let error = tr_text(&error.to_string()).into_owned();
+        let error = error.to_string();
         Frame::NONE
             .fill(theme::ERROR_WASH)
             .inner_margin(Margin::symmetric(10, 8))
