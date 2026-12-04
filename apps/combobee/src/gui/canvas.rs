@@ -592,7 +592,7 @@ impl Canvas {
         match report {
             Some(report) => match (&report.status, self.thumbnails.get(&id)) {
                 (NodeStatus::Done, Some(thumbnail)) => {
-                    let [w, h] = thumbnail.texture.size();
+                    let [w, h] = thumbnail.texture.resolution();
                     let scale = (width / w as f32).min(MAX_THUMBNAIL_HEIGHT / h as f32);
                     let size = vec2(w as f32, h as f32) * scale;
                     let (rect, _) = ui.allocate_exact_size(vec2(width, size.y), Sense::hover());

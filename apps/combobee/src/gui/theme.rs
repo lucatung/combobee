@@ -244,7 +244,13 @@ pub fn apply(context: &Context) {
         visuals.extreme_bg_color = CANVAS;
         visuals.faint_bg_color = SURFACE;
         visuals.text_edit_bg_color = Some(CANVAS);
-        visuals.code_bg_color = SURFACE;
+        visuals.code.bg_color = SURFACE;
+        visuals.code.stroke = Stroke::NONE;
+        visuals.code.text_color = None;
+        visuals.code.corner_radius = radius;
+        visuals.code.margin = Margin::ZERO;
+        visuals.grid.striped = false;
+        visuals.table.striped = false;
         visuals.warn_fg_color = WARNING;
         visuals.error_fg_color = ERROR;
         visuals.disabled_alpha = CONTROL_DISABLED_ALPHA;
