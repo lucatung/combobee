@@ -4,6 +4,8 @@
 
 **Combo Bee** is a computer vision platform written in Rust. It provides built-in vision operators and a desktop canvas for building image-processing workflows. You can also ask an optional AI agent to create and run workflows in natural language.
 
+![Screenshot](docs/screenshots/3d-sphere.jpg)
+
 ## Features
 
 - Single-executable desktop application
