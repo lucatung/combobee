@@ -11,10 +11,9 @@
 use std::collections::{BTreeSet, HashMap};
 
 use combobee_utils::i18n::{localized, tr, tr_text, trf};
-use combobee_workflow::operator::operators;
 use combobee_workflow::{
-    Category, Connection, Node, NodeId, NodeReport, NodeStatus, ParamValue, Report, Workbench,
-    Workflow, WorkflowError,
+    Connection, Node, NodeId, NodeReport, NodeStatus, ParamValue, Report, Workbench, Workflow,
+    WorkflowError,
 };
 use egui::emath::TSTransform;
 use egui::epaint::{CubicBezierShape, PathStroke, RectShape};
@@ -90,7 +89,6 @@ pub struct Canvas {
     marquee: Option<Marquee>,
     /// The node and output port a wire being dragged started from.
     wire: Option<Connection>,
-    menu_at: Pos2,
     /// The size each node had last frame, used to hit-test before this frame's layout.
     sizes: HashMap<NodeId, Vec2>,
     thumbnails: HashMap<NodeId, Thumbnail>,
@@ -110,7 +108,6 @@ impl Canvas {
             primary: None,
             marquee: None,
             wire: None,
-            menu_at: Pos2::ZERO,
             sizes: HashMap::new(),
             thumbnails: HashMap::new(),
             thumbnails_sequence: 0,
@@ -197,7 +194,6 @@ impl Canvas {
             notice = notice.or(self.wire_drag(&ctx, &scene, to_global, workflow, &mut actions));
         }
 
-        self.background_menu(&background, &mut actions, to_global);
         self.external_drops(&ctx, outer, to_global, &mut actions);
         if let Some(rect) = self.marquee_rect(to_global) {
             let overlay = ctx.debug_painter();
@@ -214,8 +210,8 @@ impl Canvas {
                 outer.center(),
                 egui::Align2::CENTER_CENTER,
                 tr!(
-                    "Drag an operator here, drop an image file, or right-click to add a node",
-                    "将算子拖到这里、拖入图像文件，或右键添加节点"
+                    "Drag an operator or image file here to add a node",
+                    "将算子或图像文件拖到这里以添加节点"
                 ),
                 egui::FontId::proportional(15.0),
                 theme::TEXT_FAINT,
@@ -812,35 +808,6 @@ impl Canvas {
         }
         ctx.request_repaint();
         None
-    }
-
-    fn background_menu(
-        &mut self,
-        background: &Response,
-        actions: &mut Actions,
-        to_global: TSTransform,
-    ) {
-        if background.secondary_clicked()
-            && let Some(at) = background.interact_pointer_pos()
-        {
-            self.menu_at = to_global.inverse() * at;
-        }
-        background.context_menu(|ui| {
-            for category in Category::ALL {
-                ui.label(
-                    RichText::new(localized(category.title()))
-                        .small()
-                        .color(theme::TEXT_DIM),
-                );
-                for operator in operators().iter().filter(|op| op.category == category) {
-                    if ui.button(localized(operator.title)).clicked() {
-                        actions.adds.push((operator.id, self.menu_at));
-                        ui.close();
-                    }
-                }
-                ui.separator();
-            }
-        });
     }
 
     /// Handles operators dragged from the palette and files dragged from the desktop.
