@@ -80,7 +80,7 @@ pub enum CloudColorMode {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Uniforms {
     view_proj: [[f32; 4]; 4],
     point_size_ndc: [f32; 2],
@@ -88,7 +88,7 @@ struct Uniforms {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct PointInstance {
     position: [f32; 3],
     color: [f32; 3],
@@ -97,12 +97,6 @@ struct PointInstance {
 struct ViewportAdjustment {
     matrix: [[f32; 4]; 4],
     point_scale: [f32; 2],
-}
-
-fn as_bytes<T>(slice: &[T]) -> &[u8] {
-    let len = std::mem::size_of_val(slice);
-    // SAFETY: `Uniforms` and `PointInstance` are `#[repr(C)]` plain-old-data f32 structs.
-    unsafe { std::slice::from_raw_parts(slice.as_ptr().cast::<u8>(), len) }
 }
 
 /// GPU pipeline and buffers registered in `egui_wgpu::Renderer::callback_resources`.
@@ -239,7 +233,7 @@ impl egui_wgpu::CallbackTrait for CloudCallback {
             ],
             _pad: [0.0, 0.0],
         };
-        queue.write_buffer(&gpu.uniform_buffer, 0, as_bytes(&[uniforms]));
+        queue.write_buffer(&gpu.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
         gpu.instance_count = self.instances.len() as u32;
         if !self.instances.is_empty() {
             if self.instances.len() > gpu.instance_capacity {
@@ -253,7 +247,7 @@ impl egui_wgpu::CallbackTrait for CloudCallback {
                 gpu.instance_capacity = cap;
             }
             if let Some(buffer) = &gpu.instance_buffer {
-                queue.write_buffer(buffer, 0, as_bytes(&self.instances));
+                queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.instances));
             }
         }
         Vec::new()

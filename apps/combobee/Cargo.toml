@@ -9,6 +9,7 @@ combobee-comm = { path = "../../crates/combobee-comm" }
 combobee-utils = { path = "../../crates/combobee-utils" }
 combobee-vision = { path = "../../crates/combobee-vision" }
 combobee-workflow = { path = "../../crates/combobee-workflow" }
+bytemuck = { version = "1", features = ["derive"] }
 clap = { version = "4", features = ["derive"] }
 egui = "0.38"
 egui-wgpu = "0.38"

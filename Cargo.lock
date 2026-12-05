@@ -555,6 +555,7 @@ dependencies = [
 name = "combobee"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "clap",
  "combobee-agent",
  "combobee-comm",
