@@ -1,21 +1,21 @@
-//! Font fallback for text outside egui's built-in fonts.
+//! System fonts for egui, which is built without its bundled fonts.
 //!
-//! This build turns egui's bundled fonts off, so every glyph comes from the system: a character
-//! egui cannot draw is taken from the first installed candidate that has it, and nothing is
-//! bundled. Set `COMBOBEE_FONT` to put a font file first among the fallbacks.
+//! The first installed candidate is the primary font; any character it lacks is taken from the
+//! first later candidate that has it. Fonts are memory-mapped only when first needed. Set
+//! `COMBOBEE_FONT` to put a font file first.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use egui::{Context, FallbackRequest, FontData, FontInsert, FontProvider};
+use egui::{Context, FallbackRequest, FontData, FontFamily, FontInsert, FontProvider};
 use skrifa::MetadataProvider as _;
 
-/// The system fonts, mapped on demand.
+/// The system fonts, opened on demand.
 struct SystemFonts {
     /// Candidate font files, best first.
     paths: Vec<PathBuf>,
-    /// What each path has yielded so far: its font, or `None` if it could not be opened.
+    /// Each path's font once opened; `None` if it could not be.
     loaded: Mutex<HashMap<PathBuf, Option<Arc<FontData>>>>,
 }
 
@@ -27,8 +27,8 @@ impl SystemFonts {
         }
     }
 
-    /// The font at `path`, or `None` if the file cannot be opened. Each path is opened at most
-    /// once, and a failure is remembered too.
+    /// The font at `path`, or `None` if it cannot be opened. Each path is opened at most once,
+    /// failures included.
     fn load(&self, path: &Path) -> Option<Arc<FontData>> {
         let mut loaded = self
             .loaded
@@ -38,56 +38,67 @@ impl SystemFonts {
             .entry(path.to_path_buf())
             .or_insert_with(|| {
                 let file = std::fs::File::open(path).ok()?;
-                // SAFETY: font files are assumed not to shrink while mapped; system fonts are
-                // replaced rather than edited in place, which an open mapping also prevents.
-                // Mapped read-only, the pages are shared with every other process using the font.
+                // SAFETY: system fonts are replaced rather than edited in place, so a mapped
+                // file does not shrink underneath us.
                 match unsafe { memmap2::Mmap::map(&file) } {
                     Ok(map) => Some(Arc::new(FontData::from_blob(Arc::new(map), 0))),
-                    Err(_) => {
-                        let bytes = std::fs::read(path).ok()?;
-                        Some(Arc::new(FontData::from_owned(bytes)))
-                    }
+                    Err(_) => Some(Arc::new(FontData::from_owned(std::fs::read(path).ok()?))),
                 }
             })
             .clone()
     }
 
-    /// `path` as a font egui can use, if it has a glyph for `character`.
-    fn insert_for(&self, path: &Path, character: char) -> Option<FontInsert> {
+    /// The font at `path` as an egui insert, if it parses and `accept` approves it.
+    fn insert_if(
+        &self,
+        path: &Path,
+        accept: impl Fn(&skrifa::FontRef) -> bool,
+    ) -> Option<FontInsert> {
         let data = self.load(path)?;
-        let covers = skrifa::FontRef::from_index(data.bytes(), data.index)
-            .is_ok_and(|font| font.charmap().map(character).is_some());
-        if !covers {
-            return None;
-        }
-        let name = format!("fallback:{}", path.display());
+        let font = skrifa::FontRef::from_index(data.bytes(), data.index).ok()?;
         // No families: egui appends the font to the family that asked for it.
-        Some(FontInsert::new(&name, (*data).clone(), Vec::new()))
+        accept(&font).then(|| {
+            FontInsert::new(
+                &format!("fallback:{}", path.display()),
+                (*data).clone(),
+                Vec::new(),
+            )
+        })
     }
 }
 
 impl FontProvider for SystemFonts {
+    /// egui measures a family's line height before it asks for missing glyphs. Without a primary
+    /// font up front, the first text drawn is laid out and cached with fontless metrics and sits
+    /// off the baseline of everything else.
+    fn fonts_for_family(&self, _family: &FontFamily) -> Vec<FontInsert> {
+        self.paths
+            .iter()
+            .find_map(|path| self.insert_if(path, |_| true))
+            .into_iter()
+            .collect()
+    }
+
     fn font_for(&self, request: &FallbackRequest<'_>) -> Option<FontInsert> {
         let character = request.cluster.chars().next()?;
         self.paths
             .iter()
-            .find_map(|path| self.insert_for(path, character))
+            .find_map(|path| self.insert_if(path, |font| font.charmap().map(character).is_some()))
     }
 }
 
-/// Registers the system fallback fonts. Nothing is mapped until egui asks for a missing character.
+/// Registers the system fonts with egui.
 pub fn install(context: &Context) {
     context.add_font_provider(Arc::new(SystemFonts::new(candidates())));
 }
 
-/// The fallback fonts to try, in priority order, whether or not they exist.
+/// The fonts to try, in priority order, whether or not they exist.
 fn candidates() -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = std::env::var_os("COMBOBEE_FONT")
+    std::env::var_os("COMBOBEE_FONT")
         .map(PathBuf::from)
         .into_iter()
-        .collect();
-    paths.extend(system_fonts());
-    paths
+        .chain(system_fonts())
+        .collect()
 }
 
 #[cfg(target_os = "windows")]
@@ -148,7 +159,6 @@ fn in_directory(directory: &Path, names: &[&str]) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::FontFamily;
 
     fn temp_directory(name: &str) -> PathBuf {
         let directory =
@@ -158,21 +168,22 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_is_missing_or_not_a_font_covers_nothing() {
+    fn a_file_that_is_missing_or_not_a_font_is_never_used() {
         let directory = temp_directory("covers");
         let garbage = directory.join("garbage.ttf");
         std::fs::write(&garbage, b"not a font").unwrap();
         let fonts = SystemFonts::new(vec![directory.join("missing.ttf"), garbage]);
-
         let family = FontFamily::Proportional;
         let request = FallbackRequest {
             cluster: "中",
             family: &family,
         };
         let insert = fonts.font_for(&request);
+        let primary = fonts.fonts_for_family(&family);
         std::fs::remove_dir_all(&directory).unwrap();
 
         assert!(insert.is_none());
+        assert!(primary.is_empty());
     }
 
     #[test]
@@ -192,6 +203,30 @@ mod tests {
             first.as_ref().unwrap(),
             second.as_ref().unwrap()
         ));
+    }
+
+    #[test]
+    fn the_first_text_laid_out_shares_the_baseline_of_later_text() {
+        if !candidates().iter().any(|path| path.exists()) {
+            return;
+        }
+        let context = Context::default();
+        install(&context);
+        context.begin_pass(egui::RawInput::default());
+        let font = egui::FontId::proportional(14.0);
+        let (first, second) = context.fonts_mut(|fonts| {
+            let mut layout = |text: &str| {
+                fonts.layout_no_wrap(text.to_owned(), font.clone(), egui::Color32::WHITE)
+            };
+            (layout("New"), layout("Open"))
+        });
+        context.end_pass().textures_delta.clear();
+
+        assert_eq!(first.size().y, second.size().y);
+        assert_eq!(
+            first.rows[0].glyphs[0].pos.y,
+            second.rows[0].glyphs[0].pos.y
+        );
     }
 
     #[test]
