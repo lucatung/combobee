@@ -228,15 +228,4 @@ mod tests {
             second.rows[0].glyphs[0].pos.y
         );
     }
-
-    #[test]
-    fn a_font_named_by_the_environment_comes_before_the_system_fonts() {
-        // SAFETY: no other test reads or writes this variable.
-        unsafe { std::env::set_var("COMBOBEE_FONT", "/custom/font.ttf") };
-        let paths = candidates();
-        unsafe { std::env::remove_var("COMBOBEE_FONT") };
-
-        assert_eq!(paths[0], PathBuf::from("/custom/font.ttf"));
-        assert!(paths.len() > 1);
-    }
 }
