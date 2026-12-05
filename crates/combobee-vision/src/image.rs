@@ -1,13 +1,7 @@
 //! Dense images with a runtime-selected sample type.
 //!
-//! An [`Image`] is a rectangle of `width × height` pixels, each with `channels` samples, stored as
-//! one packed, interleaved buffer: the sample of pixel `(x, y)` in channel `c` sits at index
-//! `(y * width + x) * channels + c`. Channels are independent planes over the same pixel grid, and
-//! samples keep the host's own numeric type, so a `u16` camera frame or an `f32` float image is
-//! stored without being converted on the way in; [`Image::convert`] changes the type when needed.
-//!
-//! Construction validates that the buffer holds exactly one sample per pixel and channel; every
-//! later operation relies on that and indexes without checking.
+//! Samples are stored interleaved: the sample of pixel `(x, y)` in channel `c` sits at index
+//! `(y * width + x) * channels + c`.
 
 use std::error::Error;
 use std::fmt;
@@ -15,26 +9,17 @@ use std::fmt;
 /// The numeric type of an image's samples.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum SampleType {
-    /// 8-bit unsigned integer, as in most encoded images.
     U8,
-    /// 16-bit unsigned integer, as in many camera and depth sensors.
     U16,
-    /// 32-bit unsigned integer.
     U32,
-    /// 8-bit signed integer, as in gradients and difference images.
     I8,
-    /// 16-bit signed integer, as in signed depth or disparity maps.
     I16,
-    /// 32-bit signed integer.
     I32,
-    /// 32-bit floating point.
     F32,
-    /// 64-bit floating point.
     F64,
 }
 
 impl SampleType {
-    /// The size of one sample in bytes.
     pub const fn bytes(self) -> usize {
         match self {
             Self::U8 | Self::I8 => 1,
@@ -44,7 +29,6 @@ impl SampleType {
         }
     }
 
-    /// Whether samples are integers, which round and saturate when converted from `f64`.
     pub const fn is_integer(self) -> bool {
         matches!(
             self,
@@ -67,7 +51,6 @@ pub enum Samples {
 }
 
 impl Samples {
-    /// The numeric type of the stored samples.
     pub fn sample_type(&self) -> SampleType {
         match self {
             Self::U8(_) => SampleType::U8,
@@ -81,7 +64,6 @@ impl Samples {
         }
     }
 
-    /// The number of scalar samples, counting every channel.
     pub fn len(&self) -> usize {
         match self {
             Self::U8(values) => values.len(),
@@ -95,12 +77,10 @@ impl Samples {
         }
     }
 
-    /// Whether the buffer holds no samples.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// The buffer as `u8` samples, or `None` when it holds another type.
     pub fn as_u8(&self) -> Option<&[u8]> {
         match self {
             Self::U8(values) => Some(values),
@@ -108,7 +88,6 @@ impl Samples {
         }
     }
 
-    /// The buffer as `u16` samples, or `None` when it holds another type.
     pub fn as_u16(&self) -> Option<&[u16]> {
         match self {
             Self::U16(values) => Some(values),
@@ -116,7 +95,6 @@ impl Samples {
         }
     }
 
-    /// The buffer as `u32` samples, or `None` when it holds another type.
     pub fn as_u32(&self) -> Option<&[u32]> {
         match self {
             Self::U32(values) => Some(values),
@@ -124,7 +102,6 @@ impl Samples {
         }
     }
 
-    /// The buffer as `i8` samples, or `None` when it holds another type.
     pub fn as_i8(&self) -> Option<&[i8]> {
         match self {
             Self::I8(values) => Some(values),
@@ -132,7 +109,6 @@ impl Samples {
         }
     }
 
-    /// The buffer as `i16` samples, or `None` when it holds another type.
     pub fn as_i16(&self) -> Option<&[i16]> {
         match self {
             Self::I16(values) => Some(values),
@@ -140,7 +116,6 @@ impl Samples {
         }
     }
 
-    /// The buffer as `i32` samples, or `None` when it holds another type.
     pub fn as_i32(&self) -> Option<&[i32]> {
         match self {
             Self::I32(values) => Some(values),
@@ -148,7 +123,6 @@ impl Samples {
         }
     }
 
-    /// The buffer as `f32` samples, or `None` when it holds another type.
     pub fn as_f32(&self) -> Option<&[f32]> {
         match self {
             Self::F32(values) => Some(values),
@@ -156,7 +130,6 @@ impl Samples {
         }
     }
 
-    /// The buffer as `f64` samples, or `None` when it holds another type.
     pub fn as_f64(&self) -> Option<&[f64]> {
         match self {
             Self::F64(values) => Some(values),
@@ -250,10 +223,6 @@ impl From<Vec<f64>> for Samples {
 }
 
 /// A dense image whose samples all share one numeric type.
-///
-/// See the [module documentation](self) for the memory layout and the conversion rules applied by
-/// [`get`](Self::get), [`set`](Self::set), [`convert`](Self::convert), and the
-/// [`filters`](crate::filters) functions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
     width: u32,
@@ -317,12 +286,10 @@ impl Image {
         })
     }
 
-    /// Width in pixels.
     pub fn width(&self) -> u32 {
         self.width
     }
 
-    /// Height in pixels.
     pub fn height(&self) -> u32 {
         self.height
     }
@@ -332,7 +299,6 @@ impl Image {
         self.channels
     }
 
-    /// The numeric type of every sample.
     pub fn sample_type(&self) -> SampleType {
         self.samples.sample_type()
     }
@@ -342,7 +308,6 @@ impl Image {
         self.samples.len()
     }
 
-    /// The interleaved sample buffer.
     pub fn samples(&self) -> &Samples {
         &self.samples
     }
@@ -355,7 +320,6 @@ impl Image {
         &mut self.samples
     }
 
-    /// Consumes the image and returns its sample buffer.
     pub fn into_samples(self) -> Samples {
         self.samples
     }
@@ -523,8 +487,7 @@ macro_rules! impl_integer_sample {
             }
 
             fn from_f64(value: f64) -> Self {
-                // Integer casts saturate and map NaN to zero; rounding first keeps the nearest
-                // integer without turning an exact half into a neighbour.
+                // Round before the cast, which truncates toward zero.
                 if value.is_nan() {
                     return 0;
                 }
