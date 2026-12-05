@@ -41,18 +41,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
-    // The loop sleeps until input, a request for a frame, or a host wake arrives.
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
     let executor = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("combobee-async")
         .enable_all()
         .build()?;
-    // Shared by the host, the host event queue, and egui. Any of them can call it from its own
-    // thread to request a new frame. The flag coalesces the calls: a live run of a workflow that
-    // evaluates instantly publishes hundreds of thousands of reports a second, and posting one
-    // event per report would flood the event queue and starve the UI thread. At most one repaint
-    // event is in flight; the frame that handles it clears the flag, so a wake during the frame
-    // still schedules the next one.
+    // Coalesce wakes so fast live runs do not flood the UI event queue.
     let wake_proxy = proxy.clone();
     let repaint_pending = Arc::new(AtomicBool::new(false));
     let pending = repaint_pending.clone();
@@ -63,14 +59,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     });
     let host = AgentHost::with_config(executor.handle().clone(), wake.clone(), config)?;
     let mut chat = Chat::new(host);
-    // The smoke test renders and exits without a chat session, so it stays fully offline.
     if !options.smoke {
         chat.load_models();
     }
     let workspace = Workspace::new(chat, wake, executor.handle().clone(), settings_path);
     let mut app = App::new(executor, proxy, workspace, repaint_pending, options.smoke);
     event_loop.run_app(&mut app)?;
-    // `App::exiting` has already shut the runtime down; surface any error it recorded.
     if let Some(error) = app.into_failure() {
         return Err(error.into());
     }

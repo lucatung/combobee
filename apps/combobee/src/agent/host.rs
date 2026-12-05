@@ -10,9 +10,7 @@
 //! switches, and nothing is written to disk.
 
 use std::collections::HashMap;
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::{Arc, mpsc};
 
 use clap::Parser;
@@ -20,7 +18,7 @@ use combobee_agent::agent::{AgentLimits, SessionConfig, TurnRequest, TurnStatus}
 use combobee_agent::cancellation::Cancellation;
 use combobee_agent::event::WakeCallback;
 use combobee_agent::model::{GenerationSettings, ModelProvider, ProviderStatus};
-use combobee_agent::runtime::{Runtime, RuntimeConfig, Spawner};
+use combobee_agent::runtime::{Runtime, RuntimeConfig};
 use combobee_utils::i18n::{LocalizedDynamicText, LocalizedText, localized_error, lt};
 
 use crate::config::AppConfig;
@@ -120,25 +118,16 @@ pub fn environment_provider(choice: ProviderChoice) -> Result<Arc<dyn ModelProvi
     AppConfig::default().build_provider(choice)
 }
 
-/// Runs ComboBee's agent turns on the window's Tokio runtime, which the application owns.
-struct TokioSpawner(tokio::runtime::Handle);
-
-impl Spawner for TokioSpawner {
-    fn spawn(&self, task: Pin<Box<dyn Future<Output = ()> + Send>>) {
-        drop(self.0.spawn(task));
-    }
-}
-
-/// Creates a runtime for one session: the application's capabilities, turns run on the window's Tokio
-/// runtime, and a wake callback on the host event queue. The callback only posts a UI event; the
-/// UI thread drains the queue.
+/// Creates a runtime for one session: the application's capabilities, turns/timers/HTTP I/O on the
+/// window's Tokio runtime, and a wake callback on the host event queue. The callback only posts a
+/// UI event; the UI thread drains the queue.
 fn build_runtime(
     executor: &tokio::runtime::Handle,
     wake: &WakeCallback,
 ) -> Result<Arc<Runtime>, String> {
     let runtime = Arc::new(
         Runtime::builder(RuntimeConfig::default())
-            .with_spawner(Arc::new(TokioSpawner(executor.clone())))
+            .with_tokio_handle(executor.clone())
             .build()
             .map_err(|error| error.to_string())?,
     );
@@ -488,10 +477,10 @@ impl AgentHost {
         self.turn = Some(cancellation);
         let sender = self.sender.clone();
         let wake = self.wake.clone();
-        // `outcome` blocks until the turn ends, so it waits on the blocking pool, not the UI.
-        self.executor.spawn_blocking(move || {
+        self.executor.spawn(async move {
             let result = handle
-                .outcome()
+                .wait()
+                .await
                 .map_err(|error| (TurnStatus::Failed, error.to_string()));
             let result = result.and_then(|outcome| match &outcome.error {
                 Some(error) => Err((outcome.status, error.to_string())),

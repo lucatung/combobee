@@ -284,10 +284,9 @@ impl Wake for ThreadWaker {
     }
 }
 
-/// Drives the future to completion by parking the calling thread between wakes. It provides no
-/// reactor or timers, which is enough for the bundled transport because its futures run on the
-/// transport's own I/O thread. For synchronous conveniences such as [`next_event_blocking`] and
-/// provider health checks only; never call it on an agent thread.
+/// Parks the calling thread until `future` completes. Provides no reactor or timers; for
+/// synchronous helpers such as [`next_event_blocking`] and provider probes only. Never call it on
+/// a Tokio worker thread.
 pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
     let waker = Waker::from(Arc::new(ThreadWaker(std::thread::current())));

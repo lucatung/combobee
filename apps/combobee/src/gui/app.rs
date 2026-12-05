@@ -21,18 +21,13 @@ use super::render::Renderer;
 use super::theme;
 use super::workspace::Workspace;
 
-/// The smoke test presents this many frames before reporting and exiting.
 const SMOKE_FRAMES: u32 = 120;
-/// The smoke test fails if it has not finished within this time.
 const SMOKE_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Messages other threads post to the UI thread through the event-loop proxy.
 pub(crate) enum UserEvent {
-    /// Something needs a new frame: egui, a finished background operation, or a host request.
     Repaint,
 }
 
-/// Everything that exists only while the window does.
 struct WindowState {
     window: Arc<Window>,
     renderer: Renderer,
@@ -40,24 +35,17 @@ struct WindowState {
     context: egui::Context,
 }
 
-/// The application state behind the window loop.
 pub(crate) struct App {
-    executor: tokio::runtime::Runtime,
+    executor: Option<tokio::runtime::Runtime>,
     proxy: EventLoopProxy<UserEvent>,
-    /// Created on `resumed`; `None` before that.
     window: Option<WindowState>,
     workspace: Workspace,
-    /// The window title last set, so it is only set again when it changes.
     title: String,
-    /// The wake callback sets this when it posts a repaint event; the frame that draws clears
-    /// it, so a wake during a frame still schedules the next one. See `main`.
     repaint_pending: Arc<AtomicBool>,
-    /// Run the GPU smoke test: present a fixed number of frames, report the frame rate, then exit.
     smoke: bool,
     smoke_start: Option<Instant>,
     smoke_frames: u32,
     started: Instant,
-    /// The error that ended the app, returned from `main` after the loop exits.
     failure: Option<String>,
 }
 
@@ -70,7 +58,7 @@ impl App {
         smoke: bool,
     ) -> Self {
         Self {
-            executor,
+            executor: Some(executor),
             proxy,
             window: None,
             workspace,
@@ -193,7 +181,11 @@ impl ApplicationHandler<UserEvent> for App {
                         .with_inner_size(window_size(event_loop)),
                 )?,
             );
-            let renderer = self.executor.block_on(Renderer::new(window.clone()))?;
+            let renderer = self
+                .executor
+                .as_ref()
+                .expect("tokio runtime active while window is running")
+                .block_on(Renderer::new(window.clone()))?;
             println!("GPU: {}", renderer.adapter_name);
             self.workspace.attach_window(window.clone());
             let context = egui::Context::default();
@@ -276,6 +268,10 @@ impl ApplicationHandler<UserEvent> for App {
             && let Err(error) = runtime.shutdown()
         {
             self.failure = Some(error.to_string());
+        }
+        // Bound teardown so a slow or unreachable `spawn_blocking` provider probe cannot hang exit.
+        if let Some(executor) = self.executor.take() {
+            executor.shutdown_timeout(Duration::from_secs(2));
         }
     }
 }

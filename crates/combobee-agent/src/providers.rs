@@ -3,9 +3,10 @@
 //! One adapter per service — [`OpenAiProvider`], [`DeepSeekProvider`], and [`OllamaProvider`] —
 //! each owning its endpoint, credentials, and reasoning rules. There is no generic
 //! "OpenAI-compatible endpoint" adapter to configure. The host reads any environment variables or
-//! API keys; the library never does. The bundled transport, built on `reqwest` and `rustls`, serves
-//! every connection on one shared I/O thread, so hosts need no async runtime, and [`HttpClient`]
-//! lets tests inject their own transport.
+//! API keys; the library never does. The bundled transport, built on `reqwest` and `rustls`, runs
+//! requests on the active Tokio runtime (falling back to a lazy shared runtime when called from a
+//! non-Tokio thread), so hosts need no async runtime, and [`HttpClient`] lets tests inject their
+//! own transport.
 //!
 //! Protocol references: <https://api-docs.deepseek.com/api/create-chat-completion>,
 //! <https://api-docs.deepseek.com/guides/thinking_mode>,
@@ -23,7 +24,7 @@ pub use openai::{OpenAiConfig, OpenAiProvider};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -173,9 +174,10 @@ impl HttpClient for ReqwestHttpClient {
             builder = builder.body(body);
         }
         let cancellation = request.cancellation;
-        // The task runs on the I/O thread independently of the caller's polling, so it has to
-        // observe cancellation itself.
-        io_runtime().spawn_request(async move {
+        // Spawn on the active Tokio runtime (or the crate's fallback runtime when called outside
+        // Tokio) so the request observes cancellation independently of the caller's polling.
+        let handle = crate::runtime::fallback_tokio_handle();
+        let task = handle.spawn(async move {
             let mut cancelled = cancellation.cancelled();
             let mut send = Box::pin(builder.send());
             let sent = std::future::poll_fn(|cx| {
@@ -206,49 +208,12 @@ impl HttpClient for ReqwestHttpClient {
                     cancellation,
                 }),
             })
-        })
+        });
+        Box::pin(PendingRequest { task })
     }
 }
 
-/// The one runtime that opens and drives every reqwest connection, on its own thread.
-///
-/// Connections are pooled across requests, so a connection must not live on a runtime that stops
-/// being polled, such as a caller's `block_on` or a turn runtime that has shut down. Each request
-/// is spawned here and the caller only awaits its result, from any thread.
-struct IoRuntime {
-    handle: tokio::runtime::Handle,
-}
-
-impl IoRuntime {
-    fn start() -> Self {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("failed to build the HTTP I/O runtime");
-        let handle = runtime.handle().clone();
-        std::thread::Builder::new()
-            .name("combobee-io".into())
-            .spawn(move || runtime.block_on(std::future::pending::<()>()))
-            .expect("failed to spawn the HTTP I/O thread");
-        Self { handle }
-    }
-
-    fn spawn_request(
-        &self,
-        request: impl Future<Output = Result<HttpResponse, HttpTransportError>> + Send + 'static,
-    ) -> HttpSendFuture {
-        Box::pin(PendingRequest {
-            task: self.handle.spawn(request),
-        })
-    }
-}
-
-fn io_runtime() -> &'static IoRuntime {
-    static IO: OnceLock<IoRuntime> = OnceLock::new();
-    IO.get_or_init(IoRuntime::start)
-}
-
-/// Awaits a request running on the I/O runtime and aborts it if the caller gives up first.
+/// Awaits a request running on Tokio and aborts it if the caller gives up first.
 struct PendingRequest {
     task: tokio::task::JoinHandle<Result<HttpResponse, HttpTransportError>>,
 }

@@ -667,6 +667,11 @@ impl TurnHandle {
         self.slot.poll_outcome(cx)
     }
 
+    /// Waits asynchronously until the turn finishes.
+    pub async fn wait(&self) -> Result<Arc<TurnOutcome>, RuntimeError> {
+        std::future::poll_fn(|cx| self.poll_outcome(cx)).await
+    }
+
     /// Blocks until the turn finishes.
     pub fn outcome(&self) -> Result<Arc<TurnOutcome>, RuntimeError> {
         self.slot.wait()
@@ -1164,6 +1169,9 @@ impl AgentEngine {
         if self.closed.is_cancelled() {
             return Err(RuntimeError::Closed);
         }
+        // Enter the executor's Tokio context so bundled HTTP providers run on the same runtime
+        // as turns and share their connection pool.
+        let _guard = self.executor.enter();
         let result = guarded(|| config.provider.check(&config.model))
             .map_err(|error| RuntimeError::Agent(error.to_string()))?
             .map_err(|error| RuntimeError::Agent(error.to_string()))?;

@@ -43,4 +43,4 @@ sequenceDiagram
     Note over Agent,Inspector: Persistent history remains queryable, while in-memory history is removed on close
 ```
 
-All `Agent` and `Provider` steps above run as tasks on the runtime's shared worker pool, so turns from many sessions run concurrently while each turn's own sequence stays as shown. That pool is either **Combo Bee**'s own threads or, when the host injects a `Spawner`, the host's async runtime.
+All `Agent` and `Provider` steps above run as tasks on the runtime's shared worker pool, so turns from many sessions run concurrently while each turn's own sequence stays as shown. That pool is either **Combo Bee**'s own Tokio runtime or, when the host calls `RuntimeBuilder::with_tokio_handle`, the host's Tokio runtime.

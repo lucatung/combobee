@@ -1,5 +1,5 @@
 //! A connection opened by a synchronous provider check is pooled by the HTTP client and reused by
-//! later turns, which run on the agent thread.
+//! later turns.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

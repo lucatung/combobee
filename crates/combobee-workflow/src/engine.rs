@@ -987,6 +987,7 @@ struct Shared {
     /// Run-once commands queued or running.
     pending: AtomicUsize,
     live: AtomicBool,
+    shutdown: AtomicBool,
     wake: Wake,
 }
 
@@ -1038,6 +1039,7 @@ impl Engine {
             mailbox: Mutex::new(None),
             pending: AtomicUsize::new(0),
             live: AtomicBool::new(false),
+            shutdown: AtomicBool::new(false),
             wake,
         });
         let worker = std::thread::Builder::new()
@@ -1101,13 +1103,13 @@ impl Engine {
     }
 
     fn send(&self, command: Command) {
-        // The worker only stops on shutdown, which only drop sends.
         let _ = self.commands.send(command);
     }
 }
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        self.shared.shutdown.store(true, Ordering::Release);
         self.send(Command::Shutdown);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -1123,55 +1125,81 @@ fn work(commands: mpsc::Receiver<Command>, shared: &Shared) {
     let mut executor = Executor::new();
     let mut live: Option<Live> = None;
     loop {
-        // While live, evaluations run back to back and commands are drained between them.
-        let command = match &live {
-            Some(_) => match commands.try_recv() {
-                Ok(command) => Some(command),
-                Err(mpsc::TryRecvError::Disconnected) => return,
-                Err(mpsc::TryRecvError::Empty) => None,
-            },
-            None => match commands.recv() {
-                Ok(command) => Some(command),
-                Err(_) => return,
-            },
-        };
-        match command {
-            Some(Command::Shutdown) => return,
-            Some(Command::Run { workflow, ticket }) => {
-                let mut report = executor.run(&workflow);
-                report.ticket = Some(ticket);
-                shared.publish(report);
-                shared.pending.fetch_sub(1, Ordering::AcqRel);
-            }
-            Some(Command::StartLive { workflow }) => {
-                shared.live.store(true, Ordering::Release);
-                live = Some(Live { workflow });
-            }
-            Some(Command::Update(workflow)) => {
-                if let Some(live) = &mut live {
-                    live.workflow = workflow;
+        if shared.shutdown.load(Ordering::Acquire) {
+            return;
+        }
+        if live.is_some() {
+            // Drain all queued commands before the next live frame so rapid `Update` calls
+            // coalesce onto the latest workflow instead of evaluating every intermediate snapshot.
+            loop {
+                if shared.shutdown.load(Ordering::Acquire) {
+                    return;
+                }
+                match commands.try_recv() {
+                    Ok(command) => {
+                        if !apply_command(command, &mut executor, &mut live, shared) {
+                            return;
+                        }
+                    }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => return,
                 }
             }
-            Some(Command::StopLive) => {
+            let Some(current) = live.as_mut() else {
+                continue;
+            };
+            let mut report = executor.run(&current.workflow);
+            report.live = true;
+            // A source that ends, or a node that cannot run, stops a live run by itself.
+            let finished = report.ended() || report.errored();
+            if finished {
                 shared.live.store(false, Ordering::Release);
                 live = None;
             }
-            None => {
-                let Some(current) = live.as_mut() else {
-                    continue;
-                };
-                let mut report = executor.run(&current.workflow);
-                report.live = true;
-                // A source that ends, or a node that cannot run, stops a live run by itself.
-                let finished = report.ended() || report.errored();
-                if finished {
-                    shared.live.store(false, Ordering::Release);
-                    live = None;
-                }
-                shared.publish(report);
+            shared.publish(report);
+        } else {
+            let Ok(command) = commands.recv() else {
+                return;
+            };
+            if shared.shutdown.load(Ordering::Acquire) {
+                return;
+            }
+            if !apply_command(command, &mut executor, &mut live, shared) {
+                return;
             }
         }
     }
+}
+
+fn apply_command(
+    command: Command,
+    executor: &mut Executor,
+    live: &mut Option<Live>,
+    shared: &Shared,
+) -> bool {
+    match command {
+        Command::Shutdown => return false,
+        Command::Run { workflow, ticket } => {
+            let mut report = executor.run(&workflow);
+            report.ticket = Some(ticket);
+            shared.publish(report);
+            shared.pending.fetch_sub(1, Ordering::AcqRel);
+        }
+        Command::StartLive { workflow } => {
+            shared.live.store(true, Ordering::Release);
+            *live = Some(Live { workflow });
+        }
+        Command::Update(workflow) => {
+            if let Some(live) = live.as_mut() {
+                live.workflow = workflow;
+            }
+        }
+        Command::StopLive => {
+            shared.live.store(false, Ordering::Release);
+            *live = None;
+        }
+    }
+    true
 }
 
 #[cfg(test)]
@@ -1503,6 +1531,7 @@ mod tests {
             mailbox: Mutex::new(None),
             pending: AtomicUsize::new(0),
             live: AtomicBool::new(false),
+            shutdown: AtomicBool::new(false),
             wake: Arc::new(|| {}),
         };
         let (workflow, _, _) = pipeline();
@@ -1543,6 +1572,26 @@ mod tests {
 
         engine.stop_live();
         assert_eq!(engine.state(), EngineState::Idle);
+    }
+
+    #[test]
+    fn live_mode_coalesces_queued_updates_before_evaluating() {
+        let mut engine = Engine::new(Arc::new(|| {}));
+        let (mut workflow, source, _) = pipeline();
+
+        engine.start_live(workflow.clone());
+        for width in [20, 24, 28, 32] {
+            workflow
+                .set_param(source, "width", ParamValue::Int(width))
+                .unwrap();
+            engine.update(workflow.clone());
+        }
+        let target_revision = workflow.revision();
+        let report = wait_for(&engine, |report| report.revision == target_revision);
+        assert!(report.live);
+        assert_eq!(report.nodes[&source].image().unwrap().width(), 32);
+
+        engine.stop_live();
     }
 
     #[test]

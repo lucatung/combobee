@@ -9,8 +9,7 @@ use std::collections::binary_heap::PeekMut;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +18,7 @@ use time::{
     OffsetDateTime, PrimitiveDateTime, format_description::FormatItem, macros::format_description,
 };
 
+use crate::cancellation::Cancellation;
 use crate::wake::WakerSet;
 
 // Custom descriptions rather than well_known::Rfc3339, which accepts a leap second and changes its
@@ -159,16 +159,8 @@ impl Ord for QueuedTask {
     }
 }
 
-// Request sent to the timer worker over the channel. The worker assigns the heap order when it
-// dequeues the request, so the channel's FIFO order keeps equal-deadline tasks in scheduling order.
-struct ScheduleRequest {
-    deadline: Instant,
-    task: Box<dyn FnOnce() + Send>,
-}
-
-// A min-heap of queued tasks ordered by `(deadline, order)`, shared by ManualClock and the
-// SystemClock timer worker. It assigns insertion orders on push, so callers need no shared
-// counter.
+// A min-heap of queued tasks ordered by `(deadline, order)`, used by ManualClock. It assigns
+// insertion orders on push, so callers need no shared counter.
 struct DeadlineQueue {
     // Min-heap on (deadline, order) via `Reverse`.
     tasks: BinaryHeap<Reverse<QueuedTask>>,
@@ -204,22 +196,48 @@ impl DeadlineQueue {
     }
 }
 
-/// Real operating-system clock with a lazy single-thread deadline scheduler.
+struct ClockLifecycle {
+    cancel: Cancellation,
+}
+
+impl Drop for ClockLifecycle {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+/// Real operating-system clock whose deadlines run on a Tokio runtime's timer.
 ///
-/// Clones share one timer thread, which starts on the first future-dated task. A task whose
-/// deadline has already passed runs inline on the caller instead, and a panicking task is caught.
-/// Dropping the last clone releases the thread asynchronously, discarding tasks still queued.
+/// When created with [`SystemClock::with_handle`] (as [`Runtime`](crate::runtime::Runtime) does),
+/// deadlines run on that runtime. Otherwise, deadlines run on the active Tokio runtime when called
+/// inside one, falling back to the crate's shared fallback runtime. A task whose deadline has
+/// already passed runs inline on the caller instead, and a panicking task is caught. Dropping the
+/// last clone cancels pending tasks without running them.
 #[derive(Clone)]
 pub struct SystemClock {
-    // Shared by clones; dropping the last clone drops the sender and stops the worker.
-    sender: Arc<OnceLock<mpsc::Sender<ScheduleRequest>>>,
+    handle: Option<tokio::runtime::Handle>,
+    lifecycle: Arc<ClockLifecycle>,
 }
 
 impl SystemClock {
-    /// Creates a clock whose timer thread has not started yet.
+    /// Creates a clock that schedules deadlines on the active Tokio runtime (or the crate's
+    /// fallback runtime when called outside Tokio).
     pub fn new() -> Self {
         Self {
-            sender: Arc::new(OnceLock::new()),
+            handle: None,
+            lifecycle: Arc::new(ClockLifecycle {
+                cancel: Cancellation::new(),
+            }),
+        }
+    }
+
+    /// Creates a clock that schedules deadlines on `handle`.
+    pub(crate) fn with_handle(handle: tokio::runtime::Handle) -> Self {
+        Self {
+            handle: Some(handle),
+            lifecycle: Arc::new(ClockLifecycle {
+                cancel: Cancellation::new(),
+            }),
         }
     }
 }
@@ -244,46 +262,30 @@ impl Clock for SystemClock {
             task();
             return;
         }
-        // Starts the worker on first use, so clocks that never schedule cost no thread or channel.
-        let sender = self.sender.get_or_init(|| {
-            let (sender, receiver) = mpsc::channel();
-            let _ = std::thread::Builder::new()
-                .name("combobee-timer".into())
-                .spawn(move || run_timer_worker(receiver));
-            sender
-        });
-        // Send fails only if the worker could not be spawned; the task is then dropped unrun, as
-        // at shutdown.
-        let _ = sender.send(ScheduleRequest { deadline, task });
-    }
-}
-
-fn run_timer_worker(receiver: mpsc::Receiver<ScheduleRequest>) {
-    // The worker owns the queue, so no lock is needed.
-    let mut queue = DeadlineQueue::new();
-    loop {
-        // Checking the channel before every task, even with a zero timeout for a due head, is what
-        // stops the worker before the next due task once the clock is dropped.
-        let message = match queue.tasks.peek() {
-            Some(earliest) => receiver.recv_timeout(
-                earliest
-                    .0
-                    .deadline
-                    .saturating_duration_since(Instant::now()),
-            ),
-            None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
-        };
-        match message {
-            Ok(request) => queue.push(request.deadline, request.task),
-            Err(RecvTimeoutError::Timeout) => {
-                if let Some(task) = queue.pop_due(Instant::now()) {
-                    // A panicking task must not kill the shared timer thread.
-                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
+        let handle = self
+            .handle
+            .clone()
+            .unwrap_or_else(crate::runtime::fallback_tokio_handle);
+        let cancel = self.lifecycle.cancel.clone();
+        let target = tokio::time::Instant::from_std(deadline);
+        drop(handle.spawn(async move {
+            let mut cancelled = cancel.cancelled();
+            let mut sleep = Box::pin(tokio::time::sleep_until(target));
+            let due = std::future::poll_fn(|cx| {
+                if Pin::new(&mut cancelled).poll(cx).is_ready() {
+                    return Poll::Ready(false);
                 }
+                if sleep.as_mut().poll(cx).is_ready() {
+                    return Poll::Ready(true);
+                }
+                Poll::Pending
+            })
+            .await;
+            if due && !cancel.is_cancelled() {
+                // A panicking task must not escape the timer task.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(task));
             }
-            // The last clock handle is gone; dropping the queue discards its pending tasks unrun.
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
+        }));
     }
 }
 
@@ -368,17 +370,20 @@ impl Clock for ManualClock {
     }
 }
 
-/// Schedules a one-shot waker on the shared system timer. Used by test and offline streams whose
-/// delays are measured in real time.
+/// Schedules a one-shot waker on the active (or fallback) Tokio timer. Used by test and offline
+/// streams whose delays are measured in real time.
 pub(crate) fn wake_after(delay: Duration, waker: Waker) {
-    static CLOCK: OnceLock<Arc<dyn Clock>> = OnceLock::new();
-    let clock = CLOCK.get_or_init(|| Arc::new(SystemClock::new()) as Arc<dyn Clock>);
-    clock.schedule(clock.now() + delay, Box::new(move || waker.wake()));
+    let target = tokio::time::Instant::now() + delay;
+    let handle = crate::runtime::fallback_tokio_handle();
+    drop(handle.spawn(async move {
+        tokio::time::sleep_until(target).await;
+        waker.wake();
+    }));
 }
 
 /// Resolves once the injected clock reaches `deadline`. Sleeping goes through
 /// [`Clock::schedule`], so [`ManualClock::advance`] wakes sleepers deterministically and
-/// [`SystemClock`] wakes them from its timer worker. Dropping the future turns the scheduled wake
+/// [`SystemClock`] wakes them from Tokio's timer. Dropping the future turns the scheduled wake
 /// into a no-op.
 pub struct Sleep {
     clock: Arc<dyn Clock>,
@@ -573,7 +578,7 @@ mod tests {
         while released.upgrade().is_some() {
             assert!(
                 Instant::now() < deadline,
-                "timer thread should release the pending task"
+                "dropping the clock should release the pending task"
             );
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -584,48 +589,26 @@ mod tests {
     }
 
     #[test]
-    fn dropping_the_clock_stops_due_tasks_queued_behind_a_running_task() {
-        let clock = SystemClock::new();
-        let (started_tx, started_rx) = mpsc::channel();
-        let (release_tx, release_rx) = mpsc::channel::<()>();
-        let ran = Arc::new(AtomicBool::new(false));
-        let deadline = clock.now() + Duration::from_millis(200);
+    fn system_clock_with_handle_runs_on_the_injected_tokio_runtime() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("test-clock-worker")
+            .enable_all()
+            .build()
+            .unwrap();
+        let clock = SystemClock::with_handle(rt.handle().clone());
+        let (tx, rx) = mpsc::channel();
         clock.schedule(
-            deadline,
+            clock.now() + Duration::from_millis(15),
             Box::new(move || {
-                let _ = started_tx.send(());
-                let _ = release_rx.recv();
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                let _ = tx.send(name);
             }),
         );
-        let token = Arc::new(());
-        let released = Arc::downgrade(&token);
-        let flag = ran.clone();
-        clock.schedule(
-            deadline,
-            Box::new(move || {
-                let _keep = token;
-                flag.store(true, Ordering::SeqCst);
-            }),
-        );
-        started_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("first task should start");
-        drop(clock);
-        release_tx
-            .send(())
-            .expect("first task should still be waiting");
-        let until = Instant::now() + Duration::from_secs(5);
-        while released.upgrade().is_some() {
-            assert!(
-                Instant::now() < until,
-                "timer thread should discard its queue"
-            );
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(
-            !ran.load(Ordering::SeqCst),
-            "queued due task must be discarded"
-        );
+        let thread_name = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("scheduled task should fire on the injected runtime");
+        assert_eq!(thread_name, "test-clock-worker");
     }
 
     #[test]

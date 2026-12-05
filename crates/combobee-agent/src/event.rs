@@ -170,7 +170,7 @@ pub struct Snapshot<T> {
 }
 
 /// Callback invoked when a subscription becomes readable. It runs outside hub locks on the
-/// publishing thread (or the clock's timer thread), so it should return quickly.
+/// publishing or timer task, so it should return quickly.
 pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
 /// Parameters for [`EventHub::subscribe`](EventHub::subscribe).
