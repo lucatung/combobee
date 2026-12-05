@@ -2,7 +2,7 @@
 //! same on every platform and scale with the canvas zoom.
 
 use combobee_comm::serial::available_ports;
-use combobee_utils::i18n::{localized, tr, trf};
+use combobee_utils::i18n::{LocalizedDynamicText, localized};
 use combobee_workflow::{ParamDef, ParamKind, ParamValue, PathKind};
 use egui::epaint::CubicBezierShape;
 use egui::{
@@ -386,8 +386,8 @@ pub fn param_row(
             vec2(86.0, 24.0),
             Layout::left_to_right(Align::Center),
             |ui| {
-                let label = localized(definition.label);
-                let description = localized(definition.description);
+                let label = (definition.label).render();
+                let description = (definition.description).render();
                 ui.add(
                     egui::Label::new(egui::RichText::new(label).color(theme::TEXT_DIM)).truncate(),
                 )
@@ -469,7 +469,7 @@ fn param_control(
             let selected = options
                 .iter()
                 .find(|option| option.id == current.as_str())
-                .map(|option| localized(option.label));
+                .map(|option| (option.label).render());
             egui::ComboBox::from_id_salt(definition.name)
                 .width(84.0)
                 .selected_text(selected.unwrap_or(current))
@@ -478,7 +478,7 @@ fn param_control(
                         ui.selectable_value(
                             &mut edited,
                             option.id.to_owned(),
-                            localized(option.label),
+                            (option.label).render(),
                         );
                     }
                 });
@@ -500,24 +500,30 @@ fn param_control(
             egui::ComboBox::from_id_salt(definition.name)
                 .width(104.0)
                 .selected_text(if current.is_empty() {
-                    tr!("Select port", "选择端口")
+                    localized!("Select port", "选择端口")
                 } else {
                     current
                 })
                 .show_ui(ui, |ui| {
                     if let Some(error) = discovery_error {
                         ui.label(
-                            egui::RichText::new(trf!(
-                                "Port discovery failed: {0}",
-                                "端口枚举失败：{0}",
-                                &[&error.to_string()],
-                            ))
+                            egui::RichText::new(
+                                LocalizedDynamicText::new(
+                                    format!("Port discovery failed: {error}"),
+                                    format!("端口枚举失败：{error}"),
+                                )
+                                .render()
+                                .to_owned(),
+                            )
                             .color(theme::ERROR),
                         );
                     } else if options.is_empty() {
                         ui.label(
-                            egui::RichText::new(tr!("No serial ports detected.", "未检测到串口。"))
-                                .color(theme::ERROR),
+                            egui::RichText::new(localized!(
+                                "No serial ports detected.",
+                                "未检测到串口。"
+                            ))
+                            .color(theme::ERROR),
                         );
                     }
                     if !options.is_empty() {
@@ -537,11 +543,14 @@ fn param_control(
             ui.add_enabled_ui(!picker_busy, |ui| match kind {
                 PathKind::FileOrFolder => {
                     ui.menu_button("…", |ui| {
-                        if ui.button(tr!("Choose file", "选择文件")).clicked() {
+                        if ui.button(localized!("Choose file", "选择文件")).clicked() {
                             browse = Some(PathKind::File);
                             ui.close();
                         }
-                        if ui.button(tr!("Choose folder", "选择文件夹")).clicked() {
+                        if ui
+                            .button(localized!("Choose folder", "选择文件夹"))
+                            .clicked()
+                        {
                             browse = Some(PathKind::Folder);
                             ui.close();
                         }
@@ -601,7 +610,7 @@ fn param_control(
             }
         }
         _ => {
-            ui.colored_label(theme::ERROR, tr!("unsupported", "不支持"));
+            ui.colored_label(theme::ERROR, localized!("unsupported", "不支持"));
             ParamEdit::default()
         }
     }
@@ -609,10 +618,10 @@ fn param_control(
 
 fn path_hint(kind: PathKind) -> &'static str {
     match kind {
-        PathKind::File => tr!("file path", "文件路径"),
-        PathKind::FileOrFolder => tr!("file or folder", "文件或文件夹"),
-        PathKind::Folder => tr!("folder path", "文件夹路径"),
-        PathKind::SaveFile => tr!("output file path", "输出文件路径"),
+        PathKind::File => localized!("file path", "文件路径"),
+        PathKind::FileOrFolder => localized!("file or folder", "文件或文件夹"),
+        PathKind::Folder => localized!("folder path", "文件夹路径"),
+        PathKind::SaveFile => localized!("output file path", "输出文件路径"),
     }
 }
 

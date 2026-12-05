@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use combobee_utils::lt;
+use combobee_utils::i18n::LocalizedText;
+
 use combobee_vision::blobs::{self, Connectivity};
 use combobee_vision::image::Image;
 use combobee_vision::template_match::{MatchParams, ShapeMatch, ShapeTemplate};
@@ -31,27 +32,30 @@ const ANNOTATED_ANALYSIS_OUTPUTS: [PortDef; 3] = [
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "analysis.blobs",
-        title: lt!("Blob analysis", "斑点分析"),
+        title: LocalizedText::new("Blob analysis", "斑点分析"),
         category: Category::Analysis,
-        description: lt!(
+        description: LocalizedText::new(
             "Extracts blob measurements and returns an annotated mask for visual inspection.",
-            "提取每个斑点的几何特征，并输出带标注的掩膜用于视觉检查。"
+            "提取每个斑点的几何特征，并输出带标注的掩膜用于视觉检查。",
         ),
         inputs: &MASK_IN,
         outputs: &ANNOTATED_ANALYSIS_OUTPUTS,
         params: &[
             ParamDef {
                 name: "connectivity",
-                label: lt!("Connectivity", "连通性"),
-                description: lt!("4- or 8-neighbor connectivity.", "四邻域或八邻域连通性。"),
+                label: LocalizedText::new("Connectivity", "连通性"),
+                description: LocalizedText::new(
+                    "4- or 8-neighbor connectivity.",
+                    "四邻域或八邻域连通性。",
+                ),
                 kind: ParamKind::Choice(&CONNECTIVITIES, "8"),
             },
             ParamDef {
                 name: "min_area",
-                label: lt!("Min area", "最小面积"),
-                description: lt!(
+                label: LocalizedText::new("Min area", "最小面积"),
+                description: LocalizedText::new(
                     "Minimum blob area in pixels.",
-                    "最小连通域面积，单位为像素。"
+                    "最小连通域面积，单位为像素。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -61,10 +65,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_area",
-                label: lt!("Max area", "最大面积"),
-                description: lt!(
+                label: LocalizedText::new("Max area", "最大面积"),
+                description: LocalizedText::new(
                     "Maximum blob area in pixels.",
-                    "最大连通域面积，单位为像素。"
+                    "最大连通域面积，单位为像素。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -77,27 +81,30 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "analysis.contours",
-        title: lt!("Contours", "轮廓"),
+        title: LocalizedText::new("Contours", "轮廓"),
         category: Category::Analysis,
-        description: lt!(
+        description: LocalizedText::new(
             "Traces outer component boundaries and returns an annotated mask for visual inspection.",
-            "跟踪外层连通域边界并输出带标注的掩膜，可选 Douglas-Peucker 简化。"
+            "跟踪外层连通域边界并输出带标注的掩膜，可选 Douglas-Peucker 简化。",
         ),
         inputs: &MASK_IN,
         outputs: &ANNOTATED_ANALYSIS_OUTPUTS,
         params: &[
             ParamDef {
                 name: "connectivity",
-                label: lt!("Connectivity", "连通性"),
-                description: lt!("4- or 8-neighbor connectivity.", "四邻域或八邻域连通性。"),
+                label: LocalizedText::new("Connectivity", "连通性"),
+                description: LocalizedText::new(
+                    "4- or 8-neighbor connectivity.",
+                    "四邻域或八邻域连通性。",
+                ),
                 kind: ParamKind::Choice(&CONNECTIVITIES, "8"),
             },
             ParamDef {
                 name: "epsilon",
-                label: lt!("Epsilon", "简化容差"),
-                description: lt!(
+                label: LocalizedText::new("Epsilon", "简化容差"),
+                description: LocalizedText::new(
                     "Douglas-Peucker simplification tolerance in pixels (0 disables).",
-                    "Douglas-Peucker 简化容差，单位为像素；0 表示禁用。"
+                    "Douglas-Peucker 简化容差，单位为像素；0 表示禁用。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.0,
@@ -110,21 +117,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "match.shape_template",
-        title: lt!("Shape template match", "形状模板匹配"),
+        title: LocalizedText::new("Shape template match", "形状模板匹配"),
         category: Category::Analysis,
-        description: lt!(
+        description: LocalizedText::new(
             "Quantized gradient shape-based template matching with structured poses and an annotated image (caches learned template across frames).",
-            "基于量化梯度的形状模板匹配，输出结构化位姿和带标注的图像（跨帧缓存已学习的模板）。"
+            "基于量化梯度的形状模板匹配，输出结构化位姿和带标注的图像（跨帧缓存已学习的模板）。",
         ),
         inputs: &IMAGE_AND_TEMPLATE_IN,
         outputs: &ANNOTATED_ANALYSIS_OUTPUTS,
         params: &[
             ParamDef {
                 name: "grad_threshold",
-                label: lt!("Grad threshold", "梯度阈值"),
-                description: lt!(
+                label: LocalizedText::new("Grad threshold", "梯度阈值"),
+                description: LocalizedText::new(
                     "Minimum Sobel gradient magnitude for edge keypoints.",
-                    "边缘关键点所需的最小 Sobel 梯度幅值。"
+                    "边缘关键点所需的最小 Sobel 梯度幅值。",
                 ),
                 kind: ParamKind::Float {
                     min: 1.0,
@@ -134,10 +141,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "spread_radius",
-                label: lt!("Spread radius", "扩散半径"),
-                description: lt!(
+                label: LocalizedText::new("Spread radius", "扩散半径"),
+                description: LocalizedText::new(
                     "Orientation spreading radius in pixels.",
-                    "方向扩散半径，单位为像素。"
+                    "方向扩散半径，单位为像素。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -147,10 +154,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_features",
-                label: lt!("Max features", "最大特征数"),
-                description: lt!(
+                label: LocalizedText::new("Max features", "最大特征数"),
+                description: LocalizedText::new(
                     "Maximum number of template gradient keypoints.",
-                    "模板梯度关键点的最大数量。"
+                    "模板梯度关键点的最大数量。",
                 ),
                 kind: ParamKind::Int {
                     min: 8,
@@ -160,10 +167,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "angle_min",
-                label: lt!("Angle min", "最小角度"),
-                description: lt!(
+                label: LocalizedText::new("Angle min", "最小角度"),
+                description: LocalizedText::new(
                     "Minimum search angle in degrees.",
-                    "最小搜索角度，单位为度。"
+                    "最小搜索角度，单位为度。",
                 ),
                 kind: ParamKind::Float {
                     min: -180.0,
@@ -173,10 +180,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "angle_max",
-                label: lt!("Angle max", "最大角度"),
-                description: lt!(
+                label: LocalizedText::new("Angle max", "最大角度"),
+                description: LocalizedText::new(
                     "Maximum search angle in degrees.",
-                    "最大搜索角度，单位为度。"
+                    "最大搜索角度，单位为度。",
                 ),
                 kind: ParamKind::Float {
                     min: -180.0,
@@ -186,8 +193,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "angle_step",
-                label: lt!("Angle step", "角度步长"),
-                description: lt!("Search angle step in degrees.", "搜索角度步长，单位为度。"),
+                label: LocalizedText::new("Angle step", "角度步长"),
+                description: LocalizedText::new(
+                    "Search angle step in degrees.",
+                    "搜索角度步长，单位为度。",
+                ),
                 kind: ParamKind::Float {
                     min: 0.5,
                     max: 90.0,
@@ -196,10 +206,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "min_score",
-                label: lt!("Min score", "最低分数"),
-                description: lt!(
+                label: LocalizedText::new("Min score", "最低分数"),
+                description: LocalizedText::new(
                     "Minimum match score in [0, 1].",
-                    "最低匹配分数，范围为 [0, 1]。"
+                    "最低匹配分数，范围为 [0, 1]。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.0,
@@ -209,8 +219,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_matches",
-                label: lt!("Max matches", "最大匹配数"),
-                description: lt!("Maximum detections to report.", "最多报告的检测结果数。"),
+                label: LocalizedText::new("Max matches", "最大匹配数"),
+                description: LocalizedText::new(
+                    "Maximum detections to report.",
+                    "最多报告的检测结果数。",
+                ),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 100,
@@ -219,10 +232,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "ignore_polarity",
-                label: lt!("Ignore polarity", "忽略极性"),
-                description: lt!(
+                label: LocalizedText::new("Ignore polarity", "忽略极性"),
+                description: LocalizedText::new(
                     "Treat opposite gradient directions as equivalent.",
-                    "将相反的梯度方向视为等价。"
+                    "将相反的梯度方向视为等价。",
                 ),
                 kind: ParamKind::Bool(true),
             },

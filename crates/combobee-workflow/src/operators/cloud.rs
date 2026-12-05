@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use combobee_utils::lt;
+use combobee_utils::i18n::LocalizedText;
+
 use combobee_vision::cloud_ops::{self, IcpMode};
 use combobee_vision::convert_3d::{self, ProjectionMode};
 
@@ -65,8 +66,8 @@ const HEIGHTMAP_OUT: [PortDef; 1] = [PortDef::new(
 const DEPTH_PARAMS: [ParamDef; 7] = [
     ParamDef {
         name: "fx",
-        label: lt!("fx", "fx"),
-        description: lt!("Focal length X in pixels.", "X 方向焦距，单位为像素。"),
+        label: LocalizedText::new("fx", "fx"),
+        description: LocalizedText::new("Focal length X in pixels.", "X 方向焦距，单位为像素。"),
         kind: ParamKind::Float {
             min: 1.0,
             max: 1e6,
@@ -75,8 +76,8 @@ const DEPTH_PARAMS: [ParamDef; 7] = [
     },
     ParamDef {
         name: "fy",
-        label: lt!("fy", "fy"),
-        description: lt!("Focal length Y in pixels.", "Y 方向焦距，单位为像素。"),
+        label: LocalizedText::new("fy", "fy"),
+        description: LocalizedText::new("Focal length Y in pixels.", "Y 方向焦距，单位为像素。"),
         kind: ParamKind::Float {
             min: 1.0,
             max: 1e6,
@@ -85,10 +86,10 @@ const DEPTH_PARAMS: [ParamDef; 7] = [
     },
     ParamDef {
         name: "cx",
-        label: lt!("cx", "cx"),
-        description: lt!(
+        label: LocalizedText::new("cx", "cx"),
+        description: LocalizedText::new(
             "Principal point X in pixels.",
-            "主点的 X 坐标，单位为像素。"
+            "主点的 X 坐标，单位为像素。",
         ),
         kind: ParamKind::Float {
             min: -1e5,
@@ -98,10 +99,10 @@ const DEPTH_PARAMS: [ParamDef; 7] = [
     },
     ParamDef {
         name: "cy",
-        label: lt!("cy", "cy"),
-        description: lt!(
+        label: LocalizedText::new("cy", "cy"),
+        description: LocalizedText::new(
             "Principal point Y in pixels.",
-            "主点的 Y 坐标，单位为像素。"
+            "主点的 Y 坐标，单位为像素。",
         ),
         kind: ParamKind::Float {
             min: -1e5,
@@ -111,10 +112,10 @@ const DEPTH_PARAMS: [ParamDef; 7] = [
     },
     ParamDef {
         name: "depth_scale",
-        label: lt!("Depth scale", "深度比例"),
-        description: lt!(
+        label: LocalizedText::new("Depth scale", "深度比例"),
+        description: LocalizedText::new(
             "Multiplier converting raw pixel samples into world units.",
-            "将原始像素采样值转换为世界单位的倍率。"
+            "将原始像素采样值转换为世界单位的倍率。",
         ),
         kind: ParamKind::Float {
             min: 1e-6,
@@ -124,8 +125,8 @@ const DEPTH_PARAMS: [ParamDef; 7] = [
     },
     ParamDef {
         name: "min_depth",
-        label: lt!("Min depth", "最小深度"),
-        description: lt!("Minimum valid Z value.", "有效的最小 Z 值。"),
+        label: LocalizedText::new("Min depth", "最小深度"),
+        description: LocalizedText::new("Minimum valid Z value.", "有效的最小 Z 值。"),
         kind: ParamKind::Float {
             min: 0.0,
             max: 1e6,
@@ -134,8 +135,8 @@ const DEPTH_PARAMS: [ParamDef; 7] = [
     },
     ParamDef {
         name: "max_depth",
-        label: lt!("Max depth", "最大深度"),
-        description: lt!("Maximum valid Z value.", "有效的最大 Z 值。"),
+        label: LocalizedText::new("Max depth", "最大深度"),
+        description: LocalizedText::new("Maximum valid Z value.", "有效的最大 Z 值。"),
         kind: ParamKind::Float {
             min: 0.01,
             max: 1e7,
@@ -147,11 +148,11 @@ const DEPTH_PARAMS: [ParamDef; 7] = [
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "convert.depth_to_cloud",
-        title: lt!("Depth to cloud", "深度图转点云"),
+        title: LocalizedText::new("Depth to cloud", "深度图转点云"),
         category: Category::Convert,
-        description: lt!(
+        description: LocalizedText::new(
             "Back-projects a 2D depth image into a 3D point cloud using pinhole intrinsics.",
-            "使用针孔内参将二维深度图反投影为三维点云。"
+            "使用针孔内参将二维深度图反投影为三维点云。",
         ),
         inputs: &DEPTH_IN,
         outputs: &CLOUD_OUT,
@@ -160,11 +161,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "convert.depth_color_to_cloud",
-        title: lt!("RGB-D to cloud", "RGB-D 转点云"),
+        title: LocalizedText::new("RGB-D to cloud", "RGB-D 转点云"),
         category: Category::Convert,
-        description: lt!(
+        description: LocalizedText::new(
             "Back-projects a depth image and aligned color image into a colored 3D point cloud.",
-            "将深度图和对齐的彩色图反投影为带颜色的三维点云。"
+            "将深度图和对齐的彩色图反投影为带颜色的三维点云。",
         ),
         inputs: &DEPTH_COLOR_IN,
         outputs: &CLOUD_OUT,
@@ -173,21 +174,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "convert.heightmap_to_cloud",
-        title: lt!("Heightmap to cloud", "高度图转点云"),
+        title: LocalizedText::new("Heightmap to cloud", "高度图转点云"),
         category: Category::Convert,
-        description: lt!(
+        description: LocalizedText::new(
             "Converts a 2.5D orthographic heightmap image into a 3D point cloud.",
-            "将 2.5D 正射高度图图像转换为三维点云。"
+            "将 2.5D 正射高度图图像转换为三维点云。",
         ),
         inputs: &HEIGHTMAP_IN,
         outputs: &CLOUD_OUT,
         params: &[
             ParamDef {
                 name: "dx",
-                label: lt!("Spacing X", "X 间距"),
-                description: lt!(
+                label: LocalizedText::new("Spacing X", "X 间距"),
+                description: LocalizedText::new(
                     "World distance per horizontal pixel.",
-                    "每个水平像素对应的实际距离。"
+                    "每个水平像素对应的实际距离。",
                 ),
                 kind: ParamKind::Float {
                     min: 1e-5,
@@ -197,10 +198,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "dy",
-                label: lt!("Spacing Y", "Y 间距"),
-                description: lt!(
+                label: LocalizedText::new("Spacing Y", "Y 间距"),
+                description: LocalizedText::new(
                     "World distance per vertical pixel.",
-                    "每个垂直像素对应的实际距离。"
+                    "每个垂直像素对应的实际距离。",
                 ),
                 kind: ParamKind::Float {
                     min: 1e-5,
@@ -210,10 +211,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "dz",
-                label: lt!("Scale Z", "Z 缩放"),
-                description: lt!(
+                label: LocalizedText::new("Scale Z", "Z 缩放"),
+                description: LocalizedText::new(
                     "Multiplier converting sample values to Z height.",
-                    "将采样值转换为 Z 高度的倍率。"
+                    "将采样值转换为 Z 高度的倍率。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e5,
@@ -223,10 +224,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "z_offset",
-                label: lt!("Offset Z", "Z 偏移"),
-                description: lt!(
+                label: LocalizedText::new("Offset Z", "Z 偏移"),
+                description: LocalizedText::new(
                     "Constant Z offset added after scaling.",
-                    "缩放后添加的固定 Z 偏移量。"
+                    "缩放后添加的固定 Z 偏移量。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e6,
@@ -236,8 +237,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "min_z",
-                label: lt!("Min Z", "最小 Z"),
-                description: lt!("Lower Z filter bound.", "Z 过滤下限。"),
+                label: LocalizedText::new("Min Z", "最小 Z"),
+                description: LocalizedText::new("Lower Z filter bound.", "Z 过滤下限。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -246,8 +247,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_z",
-                label: lt!("Max Z", "最大 Z"),
-                description: lt!("Upper Z filter bound.", "Z 过滤上限。"),
+                label: LocalizedText::new("Max Z", "最大 Z"),
+                description: LocalizedText::new("Upper Z filter bound.", "Z 过滤上限。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -259,21 +260,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "convert.cloud_to_heightmap",
-        title: lt!("Cloud to heightmap", "点云转高度图"),
+        title: LocalizedText::new("Cloud to heightmap", "点云转高度图"),
         category: Category::Convert,
-        description: lt!(
+        description: LocalizedText::new(
             "Projects a 3D point cloud onto an orthographic 2D f32 heightmap image.",
-            "将三维点云投影为正射二维 f32 高度图图像。"
+            "将三维点云投影为正射二维 f32 高度图图像。",
         ),
         inputs: &CLOUD_IN,
         outputs: &HEIGHTMAP_OUT,
         params: &[
             ParamDef {
                 name: "width",
-                label: lt!("Width", "宽度"),
-                description: lt!(
+                label: LocalizedText::new("Width", "宽度"),
+                description: LocalizedText::new(
                     "Output image width in pixels.",
-                    "输出图像宽度，单位为像素。"
+                    "输出图像宽度，单位为像素。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -283,10 +284,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "height",
-                label: lt!("Height", "高度"),
-                description: lt!(
+                label: LocalizedText::new("Height", "高度"),
+                description: LocalizedText::new(
                     "Output image height in pixels.",
-                    "输出图像高度，单位为像素。"
+                    "输出图像高度，单位为像素。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -296,10 +297,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "mode",
-                label: lt!("Mode", "模式"),
-                description: lt!(
+                label: LocalizedText::new("Mode", "模式"),
+                description: LocalizedText::new(
                     "Per-cell Z aggregation mode.",
-                    "每个栅格单元的 Z 聚合模式。"
+                    "每个栅格单元的 Z 聚合模式。",
                 ),
                 kind: ParamKind::Choice(&PROJECTION_MODES, "mean"),
             },
@@ -309,19 +310,19 @@ pub(super) const OPERATORS: &[Operator] = &[
     // --- Milestone 3: Core 3D Point Cloud Operators ---
     Operator {
         id: "cloud.crop_box",
-        title: lt!("3D crop box", "三维裁剪框"),
+        title: LocalizedText::new("3D crop box", "三维裁剪框"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Keeps points inside (or outside) an axis-aligned 3D bounding box.",
-            "保留轴对齐三维包围盒内（或外）的点。"
+            "保留轴对齐三维包围盒内（或外）的点。",
         ),
         inputs: &CLOUD_IN,
         outputs: &CLOUD_OUT,
         params: &[
             ParamDef {
                 name: "min_x",
-                label: lt!("Min X", "最小 X"),
-                description: lt!("Minimum X coordinate.", "最小 X 坐标。"),
+                label: LocalizedText::new("Min X", "最小 X"),
+                description: LocalizedText::new("Minimum X coordinate.", "最小 X 坐标。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -330,8 +331,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "min_y",
-                label: lt!("Min Y", "最小 Y"),
-                description: lt!("Minimum Y coordinate.", "最小 Y 坐标。"),
+                label: LocalizedText::new("Min Y", "最小 Y"),
+                description: LocalizedText::new("Minimum Y coordinate.", "最小 Y 坐标。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -340,8 +341,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "min_z",
-                label: lt!("Min Z", "最小 Z"),
-                description: lt!("Minimum Z coordinate.", "最小 Z 坐标。"),
+                label: LocalizedText::new("Min Z", "最小 Z"),
+                description: LocalizedText::new("Minimum Z coordinate.", "最小 Z 坐标。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -350,8 +351,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_x",
-                label: lt!("Max X", "最大 X"),
-                description: lt!("Maximum X coordinate.", "最大 X 坐标。"),
+                label: LocalizedText::new("Max X", "最大 X"),
+                description: LocalizedText::new("Maximum X coordinate.", "最大 X 坐标。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -360,8 +361,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_y",
-                label: lt!("Max Y", "最大 Y"),
-                description: lt!("Maximum Y coordinate.", "最大 Y 坐标。"),
+                label: LocalizedText::new("Max Y", "最大 Y"),
+                description: LocalizedText::new("Maximum Y coordinate.", "最大 Y 坐标。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -370,8 +371,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_z",
-                label: lt!("Max Z", "最大 Z"),
-                description: lt!("Maximum Z coordinate.", "最大 Z 坐标。"),
+                label: LocalizedText::new("Max Z", "最大 Z"),
+                description: LocalizedText::new("Maximum Z coordinate.", "最大 Z 坐标。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -380,10 +381,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "invert",
-                label: lt!("Invert", "反转"),
-                description: lt!(
+                label: LocalizedText::new("Invert", "反转"),
+                description: LocalizedText::new(
                     "Keep points outside the box instead of inside.",
-                    "保留包围盒外而非内部的点。"
+                    "保留包围盒外而非内部的点。",
                 ),
                 kind: ParamKind::Bool(false),
             },
@@ -392,18 +393,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.voxel_downsample",
-        title: lt!("Voxel downsample", "体素降采样"),
+        title: LocalizedText::new("Voxel downsample", "体素降采样"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Downsamples a point cloud by centroid averaging inside each voxel cube.",
-            "在每个体素立方体内按质心平均对点云降采样。"
+            "在每个体素立方体内按质心平均对点云降采样。",
         ),
         inputs: &CLOUD_IN,
         outputs: &CLOUD_OUT,
         params: &[ParamDef {
             name: "voxel_size",
-            label: lt!("Voxel size", "体素大小"),
-            description: lt!("Edge length of each cubic voxel.", "每个立方体体素的边长。"),
+            label: LocalizedText::new("Voxel size", "体素大小"),
+            description: LocalizedText::new(
+                "Edge length of each cubic voxel.",
+                "每个立方体体素的边长。",
+            ),
             kind: ParamKind::Float {
                 min: 1e-4,
                 max: 1e5,
@@ -414,21 +418,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.sor_filter",
-        title: lt!("Statistical outlier removal", "统计滤波去离群点"),
+        title: LocalizedText::new("Statistical outlier removal", "统计滤波去离群点"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Removes points whose mean k-NN distance exceeds mean + std_ratio * std.",
-            "去除平均 k 近邻距离超过 mean + std_ratio * std 的点。"
+            "去除平均 k 近邻距离超过 mean + std_ratio * std 的点。",
         ),
         inputs: &CLOUD_IN,
         outputs: &CLOUD_OUT,
         params: &[
             ParamDef {
                 name: "k_neighbors",
-                label: lt!("Neighbors", "邻点数"),
-                description: lt!(
+                label: LocalizedText::new("Neighbors", "邻点数"),
+                description: LocalizedText::new(
                     "Number of nearest neighbors evaluated per point.",
-                    "每个点参与计算的最近邻点数。"
+                    "每个点参与计算的最近邻点数。",
                 ),
                 kind: ParamKind::Int {
                     min: 2,
@@ -438,10 +442,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "std_ratio",
-                label: lt!("Std ratio", "标准差倍率"),
-                description: lt!(
+                label: LocalizedText::new("Std ratio", "标准差倍率"),
+                description: LocalizedText::new(
                     "Standard-deviation multiplier for the outlier threshold.",
-                    "离群点阈值使用的标准差倍率。"
+                    "离群点阈值使用的标准差倍率。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.1,
@@ -454,19 +458,19 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.ror_filter",
-        title: lt!("Radius outlier removal", "半径滤波去离群点"),
+        title: LocalizedText::new("Radius outlier removal", "半径滤波去离群点"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Removes points that have fewer than min_neighbors points within radius.",
-            "去除半径内邻近点少于 min_neighbors 个的点。"
+            "去除半径内邻近点少于 min_neighbors 个的点。",
         ),
         inputs: &CLOUD_IN,
         outputs: &CLOUD_OUT,
         params: &[
             ParamDef {
                 name: "radius",
-                label: lt!("Radius", "半径"),
-                description: lt!("Search sphere radius.", "搜索球体半径。"),
+                label: LocalizedText::new("Radius", "半径"),
+                description: LocalizedText::new("Search sphere radius.", "搜索球体半径。"),
                 kind: ParamKind::Float {
                     min: 1e-4,
                     max: 1e5,
@@ -475,10 +479,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "min_neighbors",
-                label: lt!("Min neighbors", "最少邻点"),
-                description: lt!(
+                label: LocalizedText::new("Min neighbors", "最少邻点"),
+                description: LocalizedText::new(
                     "Minimum neighbor count required to keep a point.",
-                    "保留一个点所需的最少邻点数。"
+                    "保留一个点所需的最少邻点数。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -491,19 +495,19 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.transform",
-        title: lt!("Transform cloud", "点云变换"),
+        title: LocalizedText::new("Transform cloud", "点云变换"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Applies a 6-DoF rigid Euler rotation (degrees) and translation.",
-            "对点云应用六自由度刚性欧拉旋转（度）和平移。"
+            "对点云应用六自由度刚性欧拉旋转（度）和平移。",
         ),
         inputs: &CLOUD_IN,
         outputs: &CLOUD_OUT,
         params: &[
             ParamDef {
                 name: "tx",
-                label: lt!("Translate X", "X 平移"),
-                description: lt!("Translation along X.", "沿 X 轴平移。"),
+                label: LocalizedText::new("Translate X", "X 平移"),
+                description: LocalizedText::new("Translation along X.", "沿 X 轴平移。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -512,8 +516,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "ty",
-                label: lt!("Translate Y", "Y 平移"),
-                description: lt!("Translation along Y.", "沿 Y 轴平移。"),
+                label: LocalizedText::new("Translate Y", "Y 平移"),
+                description: LocalizedText::new("Translation along Y.", "沿 Y 轴平移。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -522,8 +526,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "tz",
-                label: lt!("Translate Z", "Z 平移"),
-                description: lt!("Translation along Z.", "沿 Z 轴平移。"),
+                label: LocalizedText::new("Translate Z", "Z 平移"),
+                description: LocalizedText::new("Translation along Z.", "沿 Z 轴平移。"),
                 kind: ParamKind::Float {
                     min: -1e7,
                     max: 1e7,
@@ -532,8 +536,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "rx_deg",
-                label: lt!("Roll X (deg)", "X 轴横滚（度）"),
-                description: lt!("Rotation around X in degrees.", "绕 X 轴旋转，单位为度。"),
+                label: LocalizedText::new("Roll X (deg)", "X 轴横滚（度）"),
+                description: LocalizedText::new(
+                    "Rotation around X in degrees.",
+                    "绕 X 轴旋转，单位为度。",
+                ),
                 kind: ParamKind::Float {
                     min: -360.0,
                     max: 360.0,
@@ -542,8 +549,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "ry_deg",
-                label: lt!("Pitch Y (deg)", "Y 轴俯仰（度）"),
-                description: lt!("Rotation around Y in degrees.", "绕 Y 轴旋转，单位为度。"),
+                label: LocalizedText::new("Pitch Y (deg)", "Y 轴俯仰（度）"),
+                description: LocalizedText::new(
+                    "Rotation around Y in degrees.",
+                    "绕 Y 轴旋转，单位为度。",
+                ),
                 kind: ParamKind::Float {
                     min: -360.0,
                     max: 360.0,
@@ -552,8 +562,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "rz_deg",
-                label: lt!("Yaw Z (deg)", "Z 轴偏航（度）"),
-                description: lt!("Rotation around Z in degrees.", "绕 Z 轴旋转，单位为度。"),
+                label: LocalizedText::new("Yaw Z (deg)", "Z 轴偏航（度）"),
+                description: LocalizedText::new(
+                    "Rotation around Z in degrees.",
+                    "绕 Z 轴旋转，单位为度。",
+                ),
                 kind: ParamKind::Float {
                     min: -360.0,
                     max: 360.0,
@@ -565,19 +578,22 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.estimate_normals",
-        title: lt!("Estimate normals", "估计法线"),
+        title: LocalizedText::new("Estimate normals", "估计法线"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Estimates oriented unit surface normals using local k-NN PCA.",
-            "使用局部 k 近邻 PCA 估计带方向的单位表面法线。"
+            "使用局部 k 近邻 PCA 估计带方向的单位表面法线。",
         ),
         inputs: &CLOUD_IN,
         outputs: &CLOUD_OUT,
         params: &[
             ParamDef {
                 name: "k_neighbors",
-                label: lt!("Neighbors", "邻点数"),
-                description: lt!("k-NN neighborhood size for PCA.", "PCA 使用的 k 近邻数量。"),
+                label: LocalizedText::new("Neighbors", "邻点数"),
+                description: LocalizedText::new(
+                    "k-NN neighborhood size for PCA.",
+                    "PCA 使用的 k 近邻数量。",
+                ),
                 kind: ParamKind::Int {
                     min: 3,
                     max: 128,
@@ -586,10 +602,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "view_x",
-                label: lt!("View X", "视点 X"),
-                description: lt!(
+                label: LocalizedText::new("View X", "视点 X"),
+                description: LocalizedText::new(
                     "Viewpoint X for consistent normal orientation.",
-                    "用于统一法线方向的视点 X 坐标。"
+                    "用于统一法线方向的视点 X 坐标。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e7,
@@ -599,10 +615,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "view_y",
-                label: lt!("View Y", "视点 Y"),
-                description: lt!(
+                label: LocalizedText::new("View Y", "视点 Y"),
+                description: LocalizedText::new(
                     "Viewpoint Y for consistent normal orientation.",
-                    "用于统一法线方向的视点 Y 坐标。"
+                    "用于统一法线方向的视点 Y 坐标。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e7,
@@ -612,10 +628,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "view_z",
-                label: lt!("View Z", "视点 Z"),
-                description: lt!(
+                label: LocalizedText::new("View Z", "视点 Z"),
+                description: LocalizedText::new(
                     "Viewpoint Z for consistent normal orientation.",
-                    "用于统一法线方向的视点 Z 坐标。"
+                    "用于统一法线方向的视点 Z 坐标。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e7,
@@ -628,21 +644,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.fit_plane",
-        title: lt!("RANSAC plane fit", "RANSAC 平面拟合"),
+        title: LocalizedText::new("RANSAC plane fit", "RANSAC 平面拟合"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Fits a dominant plane with RANSAC + PCA refit, outputting inliers, outliers, and plane metrics.",
-            "用 RANSAC 加 PCA 重拟合主平面，输出内点、离群点和平面指标。"
+            "用 RANSAC 加 PCA 重拟合主平面，输出内点、离群点和平面指标。",
         ),
         inputs: &CLOUD_IN,
         outputs: &FIT_OUT,
         params: &[
             ParamDef {
                 name: "distance_threshold",
-                label: lt!("Threshold", "阈值"),
-                description: lt!(
+                label: LocalizedText::new("Threshold", "阈值"),
+                description: LocalizedText::new(
                     "Maximum point-to-plane distance for inliers.",
-                    "内点允许的最大点到面距离。"
+                    "内点允许的最大点到面距离。",
                 ),
                 kind: ParamKind::Float {
                     min: 1e-5,
@@ -652,8 +668,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_iterations",
-                label: lt!("Iterations", "迭代次数"),
-                description: lt!("RANSAC hypothesis count.", "RANSAC 假设数量。"),
+                label: LocalizedText::new("Iterations", "迭代次数"),
+                description: LocalizedText::new("RANSAC hypothesis count.", "RANSAC 假设数量。"),
                 kind: ParamKind::Int {
                     min: 10,
                     max: 20_000,
@@ -662,8 +678,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "seed",
-                label: lt!("Seed", "随机种子"),
-                description: lt!("Deterministic RANSAC seed.", "确定性的 RANSAC 随机种子。"),
+                label: LocalizedText::new("Seed", "随机种子"),
+                description: LocalizedText::new(
+                    "Deterministic RANSAC seed.",
+                    "确定性的 RANSAC 随机种子。",
+                ),
                 kind: ParamKind::Int {
                     min: 0,
                     max: u32::MAX as i64,
@@ -675,21 +694,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.fit_sphere",
-        title: lt!("RANSAC sphere fit", "RANSAC 球体拟合"),
+        title: LocalizedText::new("RANSAC sphere fit", "RANSAC 球体拟合"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Fits a dominant sphere with 4-point RANSAC, outputting inliers, outliers, and sphere metrics.",
-            "用四点 RANSAC 拟合主球体，输出内点、离群点和球体指标。"
+            "用四点 RANSAC 拟合主球体，输出内点、离群点和球体指标。",
         ),
         inputs: &CLOUD_IN,
         outputs: &FIT_OUT,
         params: &[
             ParamDef {
                 name: "distance_threshold",
-                label: lt!("Threshold", "阈值"),
-                description: lt!(
+                label: LocalizedText::new("Threshold", "阈值"),
+                description: LocalizedText::new(
                     "Maximum radial error for inliers.",
-                    "内点允许的最大径向误差。"
+                    "内点允许的最大径向误差。",
                 ),
                 kind: ParamKind::Float {
                     min: 1e-5,
@@ -699,8 +718,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_iterations",
-                label: lt!("Iterations", "迭代次数"),
-                description: lt!("RANSAC hypothesis count.", "RANSAC 假设数量。"),
+                label: LocalizedText::new("Iterations", "迭代次数"),
+                description: LocalizedText::new("RANSAC hypothesis count.", "RANSAC 假设数量。"),
                 kind: ParamKind::Int {
                     min: 10,
                     max: 20_000,
@@ -709,8 +728,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "seed",
-                label: lt!("Seed", "随机种子"),
-                description: lt!("Deterministic RANSAC seed.", "确定性的 RANSAC 随机种子。"),
+                label: LocalizedText::new("Seed", "随机种子"),
+                description: LocalizedText::new(
+                    "Deterministic RANSAC seed.",
+                    "确定性的 RANSAC 随机种子。",
+                ),
                 kind: ParamKind::Int {
                     min: 0,
                     max: u32::MAX as i64,
@@ -722,21 +744,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.euclidean_clusters",
-        title: lt!("Euclidean clusters", "欧几里得聚类"),
+        title: LocalizedText::new("Euclidean clusters", "欧几里得聚类"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Segments a point cloud into connected Euclidean clusters.",
-            "将点云分割为连通的欧几里得聚类。"
+            "将点云分割为连通的欧几里得聚类。",
         ),
         inputs: &CLOUD_IN,
         outputs: &CLUSTERS_OUT,
         params: &[
             ParamDef {
                 name: "tolerance",
-                label: lt!("Tolerance", "容差"),
-                description: lt!(
+                label: LocalizedText::new("Tolerance", "容差"),
+                description: LocalizedText::new(
                     "Maximum neighbor distance within a cluster.",
-                    "聚类内允许的最大邻点距离。"
+                    "聚类内允许的最大邻点距离。",
                 ),
                 kind: ParamKind::Float {
                     min: 1e-4,
@@ -746,10 +768,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "min_size",
-                label: lt!("Min points", "最少点数"),
-                description: lt!(
+                label: LocalizedText::new("Min points", "最少点数"),
+                description: LocalizedText::new(
                     "Minimum points required for a cluster.",
-                    "形成聚类所需的最少点数。"
+                    "形成聚类所需的最少点数。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -759,10 +781,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_size",
-                label: lt!("Max points", "最大点数"),
-                description: lt!(
+                label: LocalizedText::new("Max points", "最大点数"),
+                description: LocalizedText::new(
                     "Maximum points allowed in a cluster.",
-                    "单个聚类允许的最大点数。"
+                    "单个聚类允许的最大点数。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -775,25 +797,25 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.icp",
-        title: lt!("ICP registration", "ICP 配准"),
+        title: LocalizedText::new("ICP registration", "ICP 配准"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Aligns a source point cloud onto a target cloud using point-to-point or point-to-plane ICP.",
-            "使用点到点或点到面 ICP 将源点云对齐到目标点云。"
+            "使用点到点或点到面 ICP 将源点云对齐到目标点云。",
         ),
         inputs: &TWO_CLOUDS_IN,
         outputs: &CLOUD_AND_METRICS_OUT,
         params: &[
             ParamDef {
                 name: "mode",
-                label: lt!("Mode", "模式"),
-                description: lt!("ICP error metric.", "ICP 误差度量方式。"),
+                label: LocalizedText::new("Mode", "模式"),
+                description: LocalizedText::new("ICP error metric.", "ICP 误差度量方式。"),
                 kind: ParamKind::Choice(&ICP_MODES, "point_to_point"),
             },
             ParamDef {
                 name: "max_iterations",
-                label: lt!("Iterations", "迭代次数"),
-                description: lt!("Maximum ICP iterations.", "ICP 最大迭代次数。"),
+                label: LocalizedText::new("Iterations", "迭代次数"),
+                description: LocalizedText::new("Maximum ICP iterations.", "ICP 最大迭代次数。"),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 500,
@@ -802,10 +824,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_distance",
-                label: lt!("Max distance", "最大距离"),
-                description: lt!(
+                label: LocalizedText::new("Max distance", "最大距离"),
+                description: LocalizedText::new(
                     "Maximum correspondence search distance.",
-                    "最大对应点搜索距离。"
+                    "最大对应点搜索距离。",
                 ),
                 kind: ParamKind::Float {
                     min: 1e-4,
@@ -815,10 +837,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "tolerance",
-                label: lt!("Tolerance", "容差"),
-                description: lt!(
+                label: LocalizedText::new("Tolerance", "容差"),
+                description: LocalizedText::new(
                     "Convergence RMSE delta threshold.",
-                    "均方根误差变化量的收敛阈值。"
+                    "均方根误差变化量的收敛阈值。",
                 ),
                 kind: ParamKind::Float {
                     min: 1e-9,
@@ -831,19 +853,19 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.distance_to_plane",
-        title: lt!("Distance to plane", "到平面距离"),
+        title: LocalizedText::new("Distance to plane", "到平面距离"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Computes signed point-to-plane deviation (flatness/coplanarity) stored as intensity.",
-            "计算带符号的点到平面偏差（平整度/共面性），存为强度。"
+            "计算带符号的点到平面偏差（平整度/共面性），存为强度。",
         ),
         inputs: &CLOUD_IN,
         outputs: &CLOUD_AND_METRICS_OUT,
         params: &[
             ParamDef {
                 name: "nx",
-                label: lt!("Normal X", "法线 X"),
-                description: lt!("Plane normal X.", "平面法线的 X 分量。"),
+                label: LocalizedText::new("Normal X", "法线 X"),
+                description: LocalizedText::new("Plane normal X.", "平面法线的 X 分量。"),
                 kind: ParamKind::Float {
                     min: -1e5,
                     max: 1e5,
@@ -852,8 +874,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "ny",
-                label: lt!("Normal Y", "法线 Y"),
-                description: lt!("Plane normal Y.", "平面法线的 Y 分量。"),
+                label: LocalizedText::new("Normal Y", "法线 Y"),
+                description: LocalizedText::new("Plane normal Y.", "平面法线的 Y 分量。"),
                 kind: ParamKind::Float {
                     min: -1e5,
                     max: 1e5,
@@ -862,8 +884,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "nz",
-                label: lt!("Normal Z", "法线 Z"),
-                description: lt!("Plane normal Z.", "平面法线的 Z 分量。"),
+                label: LocalizedText::new("Normal Z", "法线 Z"),
+                description: LocalizedText::new("Plane normal Z.", "平面法线的 Z 分量。"),
                 kind: ParamKind::Float {
                     min: -1e5,
                     max: 1e5,
@@ -872,10 +894,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "d",
-                label: lt!("Offset d", "偏移量 d"),
-                description: lt!(
+                label: LocalizedText::new("Offset d", "偏移量 d"),
+                description: LocalizedText::new(
                     "Plane equation offset (n·p + d = 0).",
-                    "平面方程偏移量（n·p + d = 0）。"
+                    "平面方程偏移量（n·p + d = 0）。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e7,
@@ -888,11 +910,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.distance_to_fitted_plane",
-        title: lt!("Distance to fitted plane", "到拟合平面距离"),
+        title: LocalizedText::new("Distance to fitted plane", "到拟合平面距离"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Computes signed point-to-plane deviation using the plane Metrics output of cloud.fit_plane.",
-            "使用 cloud.fit_plane 的平面 Metrics 输出计算带符号的点到平面偏差。"
+            "使用 cloud.fit_plane 的平面 Metrics 输出计算带符号的点到平面偏差。",
         ),
         inputs: &CLOUD_AND_PLANE_IN,
         outputs: &CLOUD_AND_METRICS_OUT,
@@ -901,11 +923,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "cloud.distance_to_cloud",
-        title: lt!("Distance to cloud", "到点云距离"),
+        title: LocalizedText::new("Distance to cloud", "到点云距离"),
         category: Category::PointCloud,
-        description: lt!(
+        description: LocalizedText::new(
             "Computes nearest-neighbor deviation from source cloud to reference target cloud.",
-            "计算源点云到参考目标点云的最近邻偏差。"
+            "计算源点云到参考目标点云的最近邻偏差。",
         ),
         inputs: &TWO_CLOUDS_IN,
         outputs: &CLOUD_AND_METRICS_OUT,

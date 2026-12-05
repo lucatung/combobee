@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use combobee_agent::event::WakeCallback;
-use combobee_utils::i18n::{Language, tr};
+use combobee_utils::i18n::{Language, localized};
 use combobee_workflow::{EngineState, ParamValue, Workbench, Workflow};
 use egui::{
     Align, CentralPanel, Frame, Key, KeyboardShortcut, Layout, Margin, Modifiers, Panel, RichText,
@@ -176,7 +176,7 @@ impl Workspace {
         {
             if self.bench.workflow().is_empty() {
                 self.set_notice(Some(
-                    tr!(
+                    localized!(
                         "The workflow has no nodes to run; add some first.",
                         "工作流中没有可运行的节点，请先添加节点。"
                     )
@@ -234,7 +234,7 @@ impl Workspace {
                 }
             }
             self.chat.host.update_config(config);
-            self.set_notice(Some(tr!("Settings saved.", "设置已保存。").into()));
+            self.set_notice(Some(localized!("Settings saved.", "设置已保存。").into()));
         }
     }
 
@@ -272,7 +272,7 @@ impl Workspace {
                     self.files.cancel_path();
                 }
                 self.set_notice(Some(
-                    tr!(
+                    localized!(
                         "The path chooser closed unexpectedly.",
                         "路径选择器意外关闭。"
                     )
@@ -342,20 +342,23 @@ impl Workspace {
         row(ui, 36.0, |ui| {
             let idle = !self.files.busy() && !self.dialogs.busy();
             let mut effect = None;
-            if ToolButton::new(Icon::New, tr!("New", "新建"))
+            if ToolButton::new(Icon::New, localized!("New", "新建"))
                 .enabled(idle)
                 .show(ui)
-                .on_hover_text(tr!("Start a new workflow (Ctrl+N)", "新建工作流 (Ctrl+N)"))
+                .on_hover_text(localized!(
+                    "Start a new workflow (Ctrl+N)",
+                    "新建工作流 (Ctrl+N)"
+                ))
                 .clicked()
             {
                 effect = self
                     .files
                     .new_workflow(self.bench.workflow(), &mut self.dialogs);
             }
-            if ToolButton::new(Icon::Open, tr!("Open", "打开"))
+            if ToolButton::new(Icon::Open, localized!("Open", "打开"))
                 .enabled(idle)
                 .show(ui)
-                .on_hover_text(tr!(
+                .on_hover_text(localized!(
                     "Open a saved workflow (Ctrl+O)",
                     "打开已保存的工作流 (Ctrl+O)"
                 ))
@@ -363,18 +366,21 @@ impl Workspace {
             {
                 effect = self.files.open(self.bench.workflow(), &mut self.dialogs);
             }
-            if ToolButton::new(Icon::Save, tr!("Save", "保存"))
+            if ToolButton::new(Icon::Save, localized!("Save", "保存"))
                 .enabled(idle)
                 .show(ui)
-                .on_hover_text(tr!("Save the workflow (Ctrl+S)", "保存工作流 (Ctrl+S)"))
+                .on_hover_text(localized!(
+                    "Save the workflow (Ctrl+S)",
+                    "保存工作流 (Ctrl+S)"
+                ))
                 .clicked()
             {
                 self.files.save(self.bench.workflow(), &mut self.dialogs);
             }
-            if ToolButton::new(Icon::SaveAs, tr!("Save As", "另存为"))
+            if ToolButton::new(Icon::SaveAs, localized!("Save As", "另存为"))
                 .enabled(idle)
                 .show(ui)
-                .on_hover_text(tr!(
+                .on_hover_text(localized!(
                     "Save the workflow under another name (Ctrl+Shift+S)",
                     "将工作流另存为新名称 (Ctrl+Shift+S)"
                 ))
@@ -384,10 +390,10 @@ impl Workspace {
             }
             self.apply(effect);
             ui.add_space(16.0);
-            if ToolButton::new(Icon::Undo, tr!("Undo", "撤销"))
+            if ToolButton::new(Icon::Undo, localized!("Undo", "撤销"))
                 .enabled(self.bench.workflow().can_undo())
                 .show(ui)
-                .on_hover_text(tr!(
+                .on_hover_text(localized!(
                     "Undo the last workflow edit (Ctrl/Cmd+Z)",
                     "撤销上一次工作流编辑 (Ctrl/Cmd+Z)"
                 ))
@@ -396,10 +402,10 @@ impl Workspace {
             {
                 self.canvas.request_fit();
             }
-            if ToolButton::new(Icon::Redo, tr!("Redo", "重做"))
+            if ToolButton::new(Icon::Redo, localized!("Redo", "重做"))
                 .enabled(self.bench.workflow().can_redo())
                 .show(ui)
-                .on_hover_text(tr!(
+                .on_hover_text(localized!(
                     "Redo the last undone edit (Ctrl/Cmd+Shift+Z or Ctrl/Cmd+Y)",
                     "重做上一次被撤销的编辑 (Ctrl/Cmd+Shift+Z 或 Ctrl/Cmd+Y)"
                 ))
@@ -415,15 +421,15 @@ impl Workspace {
             // canvas empties during the run.
             let empty = self.bench.workflow().is_empty();
             let running = state == EngineState::Running;
-            if ToolButton::new(Icon::Play, tr!("Run", "运行"))
+            if ToolButton::new(Icon::Play, localized!("Run", "运行"))
                 .kind(ButtonKind::Primary)
                 .enabled(state == EngineState::Idle && !empty)
                 .busy(running)
                 .show(ui)
                 .on_hover_text(if running {
-                    tr!("The workflow is running", "工作流正在运行")
+                    localized!("The workflow is running", "工作流正在运行")
                 } else {
-                    tr!("Run the workflow once (F5)", "运行一次工作流 (F5)")
+                    localized!("Run the workflow once (F5)", "运行一次工作流 (F5)")
                 })
                 .clicked()
             {
@@ -432,9 +438,9 @@ impl Workspace {
             let live_button = ToolButton::new(
                 if live { Icon::Stop } else { Icon::Live },
                 if live {
-                    tr!("Stop", "停止")
+                    localized!("Stop", "停止")
                 } else {
-                    tr!("Live", "连续运行")
+                    localized!("Live", "连续运行")
                 },
             )
             .kind(if live {
@@ -444,7 +450,10 @@ impl Workspace {
             })
             .enabled(state != EngineState::Running && (!empty || live))
             .show(ui)
-            .on_hover_text(tr!("Run the workflow continuously", "连续运行工作流"));
+            .on_hover_text(localized!(
+                "Run the workflow continuously",
+                "连续运行工作流"
+            ));
             if live_button.clicked() {
                 if live {
                     self.bench.stop_live();
@@ -453,17 +462,20 @@ impl Workspace {
                 }
             }
             ui.add_space(8.0);
-            if ToolButton::new(Icon::Fit, tr!("Fit", "适应视图"))
+            if ToolButton::new(Icon::Fit, localized!("Fit", "适应视图"))
                 .show(ui)
-                .on_hover_text(tr!("Fit the graph into the view (F)", "将图适配到视图 (F)"))
+                .on_hover_text(localized!(
+                    "Fit the graph into the view (F)",
+                    "将图适配到视图 (F)"
+                ))
                 .clicked()
             {
                 self.canvas.request_fit();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ToolButton::new(Icon::Settings, tr!("Settings", "设置"))
+                if ToolButton::new(Icon::Settings, localized!("Settings", "设置"))
                     .show(ui)
-                    .on_hover_text(tr!("Configure application settings", "配置应用设置"))
+                    .on_hover_text(localized!("Configure application settings", "配置应用设置"))
                     .clicked()
                 {
                     self.settings.open(self.chat.host.config());
@@ -478,8 +490,8 @@ impl Workspace {
             ui.available_width(),
             &mut self.tab,
             &[
-                (Tab::Inspector, tr!("Inspector", "检查器")),
-                (Tab::Agent, tr!("Agent", "智能体")),
+                (Tab::Inspector, localized!("Inspector", "检查器")),
+                (Tab::Agent, localized!("Agent", "智能体")),
             ],
         );
         ui.add_space(10.0);

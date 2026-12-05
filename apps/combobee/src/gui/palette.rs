@@ -1,7 +1,7 @@
 //! The operator palette: every operator in the catalogue as a card that can be dragged onto the
 //! canvas or clicked to add at the center of the view.
 
-use combobee_utils::i18n::{format_localized, localized, lt, tr};
+use combobee_utils::i18n::localized;
 use combobee_workflow::Category;
 use combobee_workflow::data::PortDef;
 use combobee_workflow::operator::{Operator, operators};
@@ -43,11 +43,11 @@ impl Palette {
     pub fn show(&mut self, ui: &mut Ui) -> Option<&'static str> {
         let mut clicked = None;
         ui.add_space(4.0);
-        ui.label(RichText::new(tr!("Operators", "算子")).heading());
+        ui.label(RichText::new(localized!("Operators", "算子")).heading());
         ui.add_space(2.0);
         let search_response = ui.add(
             TextEdit::singleline(&mut self.search)
-                .hint_text(tr!("Search operators", "搜索算子"))
+                .hint_text(localized!("Search operators", "搜索算子"))
                 .desired_width(f32::INFINITY)
                 .min_size(vec2(
                     0.0,
@@ -80,7 +80,7 @@ impl Palette {
                         let heading = ui
                             .add(
                                 Button::new(
-                                    RichText::new(localized(category.title()).to_uppercase())
+                                    RichText::new((category.title()).render().to_uppercase())
                                         .small()
                                         .strong()
                                         .color(theme::TEXT_DIM),
@@ -88,7 +88,10 @@ impl Palette {
                                 .frame(false),
                             )
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .on_hover_text(tr!("Jump to another category", "跳转到其他类别"));
+                            .on_hover_text(localized!(
+                                "Jump to another category",
+                                "跳转到其他类别"
+                            ));
                         Popup::menu(&heading).show(|ui| {
                             for destination in Category::ALL {
                                 if operators()
@@ -100,7 +103,7 @@ impl Palette {
                                 if ui
                                     .selectable_label(
                                         destination == category,
-                                        localized(destination.title()),
+                                        (destination.title()).render(),
                                     )
                                     .clicked()
                                 {
@@ -128,7 +131,7 @@ impl Palette {
                     );
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new(tr!("SEARCH RESULTS", "搜索结果"))
+                        RichText::new(localized!("SEARCH RESULTS", "搜索结果"))
                             .small()
                             .strong()
                             .color(theme::TEXT_DIM),
@@ -136,7 +139,7 @@ impl Palette {
                     ui.add_space(2.0);
                     if matching.is_empty() {
                         ui.label(
-                            RichText::new(tr!(
+                            RichText::new(localized!(
                                 "No operators match this search.",
                                 "没有匹配此搜索的算子。"
                             ))
@@ -151,7 +154,7 @@ impl Palette {
                 }
                 ui.add_space(12.0);
                 ui.label(
-                    RichText::new(tr!(
+                    RichText::new(localized!(
                         "Drag an operator onto the canvas, or click to add it.",
                         "将算子拖到画布上，或点击添加。"
                     ))
@@ -214,14 +217,14 @@ fn card(ui: &mut Ui, operator: &Operator) -> bool {
     painter.text(
         rect.min + vec2(16.0, 18.0),
         egui::Align2::LEFT_CENTER,
-        localized(operator.title),
+        (operator.title).render(),
         FontId::proportional(14.0),
         theme::TEXT,
     );
     let summary_font = FontId::proportional(12.0);
     let summary = fit_to_width(
         painter,
-        localized(operator.description),
+        (operator.description).render(),
         &summary_font,
         rect.width() - 48.0,
     );
@@ -244,7 +247,7 @@ fn card(ui: &mut Ui, operator: &Operator) -> bool {
         );
     }
     let response = response.on_hover_ui(|tooltip| {
-        tooltip.label(localized(operator.description));
+        tooltip.label((operator.description).render());
         tooltip.label(
             RichText::new(operator_port_summary(operator))
                 .small()
@@ -263,7 +266,7 @@ fn card(ui: &mut Ui, operator: &Operator) -> bool {
             ghost.text(
                 ghost_rect.left_center() + vec2(12.0, 0.0),
                 egui::Align2::LEFT_CENTER,
-                localized(operator.title),
+                (operator.title).render(),
                 FontId::proportional(14.0),
                 theme::TEXT,
             );
@@ -277,24 +280,20 @@ fn operator_port_summary(operator: &Operator) -> String {
         "{} · {}",
         port_side_summary(
             operator.inputs,
-            lt!("No input", "无输入"),
-            lt!("Input {0}", "输入 {0}")
+            localized!("No input", "无输入"),
+            localized!("Input", "输入")
         ),
         port_side_summary(
             operator.outputs,
-            lt!("No output", "无输出"),
-            lt!("Output {0}", "输出 {0}")
+            localized!("No output", "无输出"),
+            localized!("Output", "输出")
         )
     )
 }
 
-fn port_side_summary(
-    ports: &[PortDef],
-    empty: combobee_workflow::LocalizedText,
-    populated: combobee_workflow::LocalizedText,
-) -> String {
+fn port_side_summary(ports: &[PortDef], empty: &str, populated: &str) -> String {
     if ports.is_empty() {
-        return localized(empty).to_owned();
+        return empty.to_owned();
     }
 
     let mut types = Vec::new();
@@ -305,10 +304,10 @@ fn port_side_summary(
     }
     let types = types
         .into_iter()
-        .map(|kind| localized(kind.title()))
+        .map(|kind| (kind.title()).render())
         .collect::<Vec<_>>()
         .join(", ");
-    format_localized(populated, &[&types])
+    format!("{populated} {types}")
 }
 
 /// Shortens `text` with a trailing ellipsis so it fits `max_width` when painted with `font`.

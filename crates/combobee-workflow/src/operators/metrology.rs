@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use combobee_utils::lt;
+use combobee_utils::i18n::LocalizedText;
+
 use combobee_vision::metrology::{self, CaliperParams, EdgePolarity, FitMethod};
 
 use crate::data::{MetricValue, Metrics, Payload, PortDef, PortType, Table};
@@ -32,30 +33,30 @@ const TWO_METRICS_IN: [PortDef; 2] = [
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "measure.fit_line",
-        title: lt!("Fit 2D line", "二维直线拟合"),
+        title: LocalizedText::new("Fit 2D line", "二维直线拟合"),
         category: Category::Analysis,
-        description: lt!(
+        description: LocalizedText::new(
             "Fits a 2D line to (x, y) or (cx, cy) points from a Table using RANSAC or orthogonal least squares.",
-            "使用 RANSAC 或正交最小二乘对表格中的 (x, y) 或 (cx, cy) 点集拟合二维直线。"
+            "使用 RANSAC 或正交最小二乘对表格中的 (x, y) 或 (cx, cy) 点集拟合二维直线。",
         ),
         inputs: &POINTS_IN,
         outputs: &METRICS_OUT,
         params: &[
             ParamDef {
                 name: "method",
-                label: lt!("Method", "方法"),
-                description: lt!(
+                label: LocalizedText::new("Method", "方法"),
+                description: LocalizedText::new(
                     "Fitting algorithm (ransac or least_squares).",
-                    "拟合算法（ransac 或 least_squares）。"
+                    "拟合算法（ransac 或 least_squares）。",
                 ),
                 kind: ParamKind::Choice(&FIT_METHODS, "ransac"),
             },
             ParamDef {
                 name: "inlier_threshold",
-                label: lt!("Inlier threshold", "内点阈值"),
-                description: lt!(
+                label: LocalizedText::new("Inlier threshold", "内点阈值"),
+                description: LocalizedText::new(
                     "Maximum orthogonal distance in pixels for RANSAC inliers.",
-                    "RANSAC 内点允许的最大正交距离（像素）。"
+                    "RANSAC 内点允许的最大正交距离（像素）。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.01,
@@ -65,10 +66,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "iterations",
-                label: lt!("Iterations", "迭代次数"),
-                description: lt!(
+                label: LocalizedText::new("Iterations", "迭代次数"),
+                description: LocalizedText::new(
                     "Number of RANSAC sampling iterations.",
-                    "RANSAC 采样迭代次数。"
+                    "RANSAC 采样迭代次数。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -78,10 +79,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "contour_label",
-                label: lt!("Label filter", "标签过滤"),
-                description: lt!(
+                label: LocalizedText::new("Label filter", "标签过滤"),
+                description: LocalizedText::new(
                     "Filter rows by contour_label/label (0 uses all rows).",
-                    "按 contour_label/label 过滤行（0 表示使用全部行）。"
+                    "按 contour_label/label 过滤行（0 表示使用全部行）。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -94,30 +95,30 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "measure.fit_circle",
-        title: lt!("Fit 2D circle", "二维圆拟合"),
+        title: LocalizedText::new("Fit 2D circle", "二维圆拟合"),
         category: Category::Analysis,
-        description: lt!(
+        description: LocalizedText::new(
             "Fits a 2D circle to (x, y) or (cx, cy) points from a Table, reporting center, radius, diameter, and roundness.",
-            "对表格中的 (x, y) 或 (cx, cy) 点集拟合二维圆，输出圆心、半径、直径与圆度。"
+            "对表格中的 (x, y) 或 (cx, cy) 点集拟合二维圆，输出圆心、半径、直径与圆度。",
         ),
         inputs: &POINTS_IN,
         outputs: &METRICS_OUT,
         params: &[
             ParamDef {
                 name: "method",
-                label: lt!("Method", "方法"),
-                description: lt!(
+                label: LocalizedText::new("Method", "方法"),
+                description: LocalizedText::new(
                     "Fitting algorithm (ransac or least_squares).",
-                    "拟合算法（ransac 或 least_squares）。"
+                    "拟合算法（ransac 或 least_squares）。",
                 ),
                 kind: ParamKind::Choice(&FIT_METHODS, "ransac"),
             },
             ParamDef {
                 name: "inlier_threshold",
-                label: lt!("Inlier threshold", "内点阈值"),
-                description: lt!(
+                label: LocalizedText::new("Inlier threshold", "内点阈值"),
+                description: LocalizedText::new(
                     "Maximum radial distance error in pixels for RANSAC inliers.",
-                    "RANSAC 内点允许的最大径向距离误差（像素）。"
+                    "RANSAC 内点允许的最大径向距离误差（像素）。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.01,
@@ -127,10 +128,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "iterations",
-                label: lt!("Iterations", "迭代次数"),
-                description: lt!(
+                label: LocalizedText::new("Iterations", "迭代次数"),
+                description: LocalizedText::new(
                     "Number of RANSAC sampling iterations.",
-                    "RANSAC 采样迭代次数。"
+                    "RANSAC 采样迭代次数。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -140,10 +141,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "contour_label",
-                label: lt!("Label filter", "标签过滤"),
-                description: lt!(
+                label: LocalizedText::new("Label filter", "标签过滤"),
+                description: LocalizedText::new(
                     "Filter rows by contour_label/label (0 uses all rows).",
-                    "按 contour_label/label 过滤行（0 表示使用全部行）。"
+                    "按 contour_label/label 过滤行（0 表示使用全部行）。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -156,19 +157,22 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "measure.caliper",
-        title: lt!("Caliper edge gauge", "卡尺边缘测量"),
+        title: LocalizedText::new("Caliper edge gauge", "卡尺边缘测量"),
         category: Category::Analysis,
-        description: lt!(
+        description: LocalizedText::new(
             "Measures sub-pixel edges and edge-pair width along an oriented 1D projection strip.",
-            "沿定向一维投影条带检测亚像素边缘并测量边缘间距宽度。"
+            "沿定向一维投影条带检测亚像素边缘并测量边缘间距宽度。",
         ),
         inputs: &IMAGE_IN,
         outputs: &TABLE_AND_METRICS_OUT,
         params: &[
             ParamDef {
                 name: "cx",
-                label: lt!("Center X", "中心 X"),
-                description: lt!("Caliper center X in pixels.", "卡尺中心 X 坐标（像素）。"),
+                label: LocalizedText::new("Center X", "中心 X"),
+                description: LocalizedText::new(
+                    "Caliper center X in pixels.",
+                    "卡尺中心 X 坐标（像素）。",
+                ),
                 kind: ParamKind::Float {
                     min: -1e5,
                     max: 1e5,
@@ -177,8 +181,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "cy",
-                label: lt!("Center Y", "中心 Y"),
-                description: lt!("Caliper center Y in pixels.", "卡尺中心 Y 坐标（像素）。"),
+                label: LocalizedText::new("Center Y", "中心 Y"),
+                description: LocalizedText::new(
+                    "Caliper center Y in pixels.",
+                    "卡尺中心 Y 坐标（像素）。",
+                ),
                 kind: ParamKind::Float {
                     min: -1e5,
                     max: 1e5,
@@ -187,10 +194,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "length",
-                label: lt!("Length", "长度"),
-                description: lt!(
+                label: LocalizedText::new("Length", "长度"),
+                description: LocalizedText::new(
                     "Scan length along the caliper axis in pixels.",
-                    "沿卡尺轴向的扫描长度（像素）。"
+                    "沿卡尺轴向的扫描长度（像素）。",
                 ),
                 kind: ParamKind::Float {
                     min: 3.0,
@@ -200,10 +207,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "width",
-                label: lt!("Projection width", "投影宽度"),
-                description: lt!(
+                label: LocalizedText::new("Projection width", "投影宽度"),
+                description: LocalizedText::new(
                     "Averaging width perpendicular to the scan axis in pixels.",
-                    "垂直于扫描轴向的投影平均宽度（像素）。"
+                    "垂直于扫描轴向的投影平均宽度（像素）。",
                 ),
                 kind: ParamKind::Float {
                     min: 1.0,
@@ -213,10 +220,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "angle_deg",
-                label: lt!("Angle (deg)", "角度（度）"),
-                description: lt!(
+                label: LocalizedText::new("Angle (deg)", "角度（度）"),
+                description: LocalizedText::new(
                     "Scan direction in degrees (0 = +X, 90 = +Y).",
-                    "扫描方向角度（度，0 = +X，90 = +Y）。"
+                    "扫描方向角度（度，0 = +X，90 = +Y）。",
                 ),
                 kind: ParamKind::Float {
                     min: -360.0,
@@ -226,10 +233,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "sigma",
-                label: lt!("Sigma", "标准差"),
-                description: lt!(
+                label: LocalizedText::new("Sigma", "标准差"),
+                description: LocalizedText::new(
                     "1D Gaussian smoothing sigma (0 disables).",
-                    "一维高斯平滑西格玛（0 表示禁用）。"
+                    "一维高斯平滑西格玛（0 表示禁用）。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.0,
@@ -239,10 +246,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "min_contrast",
-                label: lt!("Min contrast", "最小对比度"),
-                description: lt!(
+                label: LocalizedText::new("Min contrast", "最小对比度"),
+                description: LocalizedText::new(
                     "Minimum absolute edge gradient magnitude.",
-                    "最小绝对边缘梯度幅值。"
+                    "最小绝对边缘梯度幅值。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.0,
@@ -252,19 +259,19 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "polarity",
-                label: lt!("Polarity", "极性"),
-                description: lt!(
+                label: LocalizedText::new("Polarity", "极性"),
+                description: LocalizedText::new(
                     "Accepted edge transition direction.",
-                    "允许的边缘跃变极性方向。"
+                    "允许的边缘跃变极性方向。",
                 ),
                 kind: ParamKind::Choice(&EDGE_POLARITIES, "any"),
             },
             ParamDef {
                 name: "max_edges",
-                label: lt!("Max edges", "最大边缘数"),
-                description: lt!(
+                label: LocalizedText::new("Max edges", "最大边缘数"),
+                description: LocalizedText::new(
                     "Maximum number of strongest edges to keep.",
-                    "保留的最强边缘最大数量。"
+                    "保留的最强边缘最大数量。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -277,11 +284,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "measure.distance",
-        title: lt!("Measure 2D distance", "二维距离测量"),
+        title: LocalizedText::new("Measure 2D distance", "二维距离测量"),
         category: Category::Analysis,
-        description: lt!(
+        description: LocalizedText::new(
             "Measures distance, delta, and angle between two 2D geometric Metrics (points, circles, or lines).",
-            "测量两个二维几何指标（点、圆或直线）之间的距离、位移和夹角。"
+            "测量两个二维几何指标（点、圆或直线）之间的距离、位移和夹角。",
         ),
         inputs: &TWO_METRICS_IN,
         outputs: &METRICS_OUT,

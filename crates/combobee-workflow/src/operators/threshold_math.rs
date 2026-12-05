@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use combobee_utils::lt;
+use combobee_utils::i18n::LocalizedText;
+
 use combobee_vision::arith::{self, BinaryOp};
 use combobee_vision::threshold;
 
@@ -33,19 +34,19 @@ const MASK_AND_METRICS_OUT: [PortDef; 2] = [
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "threshold.fixed",
-        title: lt!("Fixed threshold", "固定阈值"),
+        title: LocalizedText::new("Fixed threshold", "固定阈值"),
         category: Category::Threshold,
-        description: lt!(
+        description: LocalizedText::new(
             "Produces a binary u8 mask by comparing pixels against a fixed threshold.",
-            "将像素与固定阈值比较，生成二值 u8 掩膜。"
+            "将像素与固定阈值比较，生成二值 u8 掩膜。",
         ),
         inputs: &IMAGE_IN,
         outputs: &MASK_OUT,
         params: &[
             ParamDef {
                 name: "threshold",
-                label: lt!("Threshold", "阈值"),
-                description: lt!("Cutoff value.", "阈值。"),
+                label: LocalizedText::new("Threshold", "阈值"),
+                description: LocalizedText::new("Cutoff value.", "阈值。"),
                 kind: ParamKind::Float {
                     min: -1e9,
                     max: 1e9,
@@ -54,8 +55,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "invert",
-                label: lt!("Invert", "反转"),
-                description: lt!("Swap foreground and background.", "交换前景和背景。"),
+                label: LocalizedText::new("Invert", "反转"),
+                description: LocalizedText::new(
+                    "Swap foreground and background.",
+                    "交换前景和背景。",
+                ),
                 kind: ParamKind::Bool(false),
             },
         ],
@@ -63,39 +67,39 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "threshold.otsu",
-        title: lt!("Otsu threshold", "Otsu 阈值"),
+        title: LocalizedText::new("Otsu threshold", "Otsu 阈值"),
         category: Category::Threshold,
-        description: lt!(
+        description: LocalizedText::new(
             "Automatic global threshold maximizing between-class variance.",
-            "自动全局阈值，最大化类间方差。"
+            "自动全局阈值，最大化类间方差。",
         ),
         inputs: &IMAGE_IN,
         outputs: &MASK_AND_METRICS_OUT,
         params: &[ParamDef {
             name: "invert",
-            label: lt!("Invert", "反转"),
-            description: lt!("Swap foreground and background.", "交换前景和背景。"),
+            label: LocalizedText::new("Invert", "反转"),
+            description: LocalizedText::new("Swap foreground and background.", "交换前景和背景。"),
             kind: ParamKind::Bool(false),
         }],
         behavior: Behavior::Transform(run_threshold_otsu),
     },
     Operator {
         id: "threshold.adaptive",
-        title: lt!("Adaptive threshold", "自适应阈值"),
+        title: LocalizedText::new("Adaptive threshold", "自适应阈值"),
         category: Category::Threshold,
-        description: lt!(
+        description: LocalizedText::new(
             "Local-mean adaptive thresholding using an integral image.",
-            "基于积分图像的局部均值自适应阈值。"
+            "基于积分图像的局部均值自适应阈值。",
         ),
         inputs: &IMAGE_IN,
         outputs: &MASK_OUT,
         params: &[
             ParamDef {
                 name: "radius",
-                label: lt!("Radius", "半径"),
-                description: lt!(
+                label: LocalizedText::new("Radius", "半径"),
+                description: LocalizedText::new(
                     "Local neighborhood half-size in pixels.",
-                    "局部邻域半径，单位为像素。"
+                    "局部邻域半径，单位为像素。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -105,10 +109,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "offset",
-                label: lt!("Offset", "偏移量"),
-                description: lt!(
+                label: LocalizedText::new("Offset", "偏移量"),
+                description: LocalizedText::new(
                     "Constant subtracted from the local mean.",
-                    "从局部均值中减去的固定值。"
+                    "从局部均值中减去的固定值。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e6,
@@ -118,8 +122,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "invert",
-                label: lt!("Invert", "反转"),
-                description: lt!("Swap foreground and background.", "交换前景和背景。"),
+                label: LocalizedText::new("Invert", "反转"),
+                description: LocalizedText::new(
+                    "Swap foreground and background.",
+                    "交换前景和背景。",
+                ),
                 kind: ParamKind::Bool(false),
             },
         ],
@@ -127,11 +134,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "image.invert",
-        title: lt!("Invert", "反相"),
+        title: LocalizedText::new("Invert", "反相"),
         category: Category::Threshold,
-        description: lt!(
+        description: LocalizedText::new(
             "Inverts image intensities relative to the sample type maximum.",
-            "相对采样类型最大值反转图像强度。"
+            "相对采样类型最大值反转图像强度。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -140,11 +147,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "image.apply_mask",
-        title: lt!("Apply mask", "应用掩膜"),
+        title: LocalizedText::new("Apply mask", "应用掩膜"),
         category: Category::Threshold,
-        description: lt!(
+        description: LocalizedText::new(
             "Keeps pixels where the mask is non-zero and zeros all others.",
-            "保留掩膜非零处的像素，其余置零。"
+            "保留掩膜非零处的像素，其余置零。",
         ),
         inputs: &IMAGE_AND_MASK_IN,
         outputs: &IMAGE_OUT,
@@ -153,38 +160,38 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "math.binary",
-        title: lt!("Image math", "图像运算"),
+        title: LocalizedText::new("Image math", "图像运算"),
         category: Category::Threshold,
-        description: lt!(
+        description: LocalizedText::new(
             "Per-pixel arithmetic or bitwise operation between two images.",
-            "对两幅图像逐像素执行算术或位运算。"
+            "对两幅图像逐像素执行算术或位运算。",
         ),
         inputs: &TWO_IMAGES_IN,
         outputs: &IMAGE_OUT,
         params: &[ParamDef {
             name: "op",
-            label: lt!("Operation", "运算"),
-            description: lt!("Arithmetic or bitwise operator.", "算术或位运算符。"),
+            label: LocalizedText::new("Operation", "运算"),
+            description: LocalizedText::new("Arithmetic or bitwise operator.", "算术或位运算符。"),
             kind: ParamKind::Choice(&BINARY_OPS, "abs_diff"),
         }],
         behavior: Behavior::Transform(run_binary_math),
     },
     Operator {
         id: "math.blend",
-        title: lt!("Blend", "混合"),
+        title: LocalizedText::new("Blend", "混合"),
         category: Category::Threshold,
-        description: lt!(
+        description: LocalizedText::new(
             "Linearly blends two images: alpha * a + (1 - alpha) * b.",
-            "线性混合两幅图像：alpha * a + (1 - alpha) * b。"
+            "线性混合两幅图像：alpha * a + (1 - alpha) * b。",
         ),
         inputs: &TWO_IMAGES_IN,
         outputs: &IMAGE_OUT,
         params: &[ParamDef {
             name: "alpha",
-            label: lt!("Alpha", "Alpha"),
-            description: lt!(
+            label: LocalizedText::new("Alpha", "Alpha"),
+            description: LocalizedText::new(
                 "Weight of image A in [0, 1].",
-                "图像 A 的权重，范围为 [0, 1]。"
+                "图像 A 的权重，范围为 [0, 1]。",
             ),
             kind: ParamKind::Float {
                 min: 0.0,

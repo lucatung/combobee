@@ -5,9 +5,10 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
+
+use combobee_utils::i18n::LocalizedText;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use combobee_utils::lt;
 use combobee_vision::preview;
 use serde_json::json;
 
@@ -36,11 +37,11 @@ const METRICS_IN: [PortDef; 1] = [PortDef::new(
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "stats.image",
-        title: lt!("Image statistics", "图像统计"),
+        title: LocalizedText::new("Image statistics", "图像统计"),
         category: Category::Statistics,
-        description: lt!(
+        description: LocalizedText::new(
             "Computes per-channel min, max, mean, std dev, and percentiles (p05, p50, p95).",
-            "计算每个通道的最小值、最大值、均值、标准差和百分位数（p05、p50、p95）。"
+            "计算每个通道的最小值、最大值、均值、标准差和百分位数（p05、p50、p95）。",
         ),
         inputs: &IMAGE_IN,
         outputs: &METRICS_OUT,
@@ -49,20 +50,20 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "stats.table",
-        title: lt!("Table statistics", "表格统计"),
+        title: LocalizedText::new("Table statistics", "表格统计"),
         category: Category::Statistics,
-        description: lt!(
+        description: LocalizedText::new(
             "Aggregates a numeric column of a table (count, sum, min, max, mean, std, median).",
-            "聚合表格的一个数值列（计数、求和、最小值、最大值、均值、标准差、中位数）。"
+            "聚合表格的一个数值列（计数、求和、最小值、最大值、均值、标准差、中位数）。",
         ),
         inputs: &TABLE_IN,
         outputs: &METRICS_OUT,
         params: &[ParamDef {
             name: "column",
-            label: lt!("Column", "列"),
-            description: lt!(
+            label: LocalizedText::new("Column", "列"),
+            description: LocalizedText::new(
                 "Column name to summarize (leave empty for the first numeric column).",
-                "要汇总的列名；留空时使用第一数值列。"
+                "要汇总的列名；留空时使用第一数值列。",
             ),
             kind: ParamKind::Text(""),
         }],
@@ -70,11 +71,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "stats.point_cloud",
-        title: lt!("Point cloud statistics", "点云统计"),
+        title: LocalizedText::new("Point cloud statistics", "点云统计"),
         category: Category::Statistics,
-        description: lt!(
+        description: LocalizedText::new(
             "Computes point count, AABB extents, centroid, and intensity/deviation statistics.",
-            "计算点数、AABB 范围、质心以及强度/偏差统计。"
+            "计算点数、AABB 范围、质心以及强度/偏差统计。",
         ),
         inputs: &CLOUD_IN,
         outputs: &METRICS_OUT,
@@ -83,27 +84,30 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "inspect.threshold_check",
-        title: lt!("Tolerance check", "公差判定"),
+        title: LocalizedText::new("Tolerance check", "公差判定"),
         category: Category::Statistics,
-        description: lt!(
+        description: LocalizedText::new(
             "Evaluates a named metric against [min, max] limits and outputs OK/NG judgment.",
-            "按 [min, max] 限值评估指定指标，输出 OK/NG 判定。"
+            "按 [min, max] 限值评估指定指标，输出 OK/NG 判定。",
         ),
         inputs: &METRICS_IN,
         outputs: &METRICS_OUT,
         params: &[
             ParamDef {
                 name: "metric",
-                label: lt!("Metric", "指标"),
-                description: lt!("Name of the metric key to evaluate.", "要评估的指标键名。"),
+                label: LocalizedText::new("Metric", "指标"),
+                description: LocalizedText::new(
+                    "Name of the metric key to evaluate.",
+                    "要评估的指标键名。",
+                ),
                 kind: ParamKind::Text("mean"),
             },
             ParamDef {
                 name: "min_limit",
-                label: lt!("Min limit", "最小限值"),
-                description: lt!(
+                label: LocalizedText::new("Min limit", "最小限值"),
+                description: LocalizedText::new(
                     "Lower specification limit (inclusive).",
-                    "规格下限（包含边界）。"
+                    "规格下限（包含边界）。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e12,
@@ -113,10 +117,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "max_limit",
-                label: lt!("Max limit", "最大限值"),
-                description: lt!(
+                label: LocalizedText::new("Max limit", "最大限值"),
+                description: LocalizedText::new(
                     "Upper specification limit (inclusive).",
-                    "规格上限（包含边界）。"
+                    "规格上限（包含边界）。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e12,
@@ -129,36 +133,39 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "report.csv_writer",
-        title: lt!("CSV report writer", "CSV 报告写入"),
+        title: LocalizedText::new("CSV report writer", "CSV 报告写入"),
         category: Category::Statistics,
-        description: lt!(
+        description: LocalizedText::new(
             "Writes upstream Metrics or Table rows to a CSV file (append or overwrite).",
-            "将上游 Metrics 或 Table 行写入 CSV 文件（追加或覆盖）。"
+            "将上游 Metrics 或 Table 行写入 CSV 文件（追加或覆盖）。",
         ),
         inputs: &ANY_IN,
         outputs: &[],
         params: &[
             ParamDef {
                 name: "path",
-                label: lt!("Path", "路径"),
-                description: lt!("Destination CSV file path.", "目标 CSV 文件路径。"),
+                label: LocalizedText::new("Path", "路径"),
+                description: LocalizedText::new(
+                    "Destination CSV file path.",
+                    "目标 CSV 文件路径。",
+                ),
                 kind: ParamKind::Path(PathKind::SaveFile),
             },
             ParamDef {
                 name: "append",
-                label: lt!("Append", "追加"),
-                description: lt!(
+                label: LocalizedText::new("Append", "追加"),
+                description: LocalizedText::new(
                     "Append rows to an existing CSV file instead of overwriting.",
-                    "向现有 CSV 文件追加数据行，而不是覆盖。"
+                    "向现有 CSV 文件追加数据行，而不是覆盖。",
                 ),
                 kind: ParamKind::Bool(true),
             },
             ParamDef {
                 name: "include_timestamp",
-                label: lt!("Timestamp", "时间戳"),
-                description: lt!(
+                label: LocalizedText::new("Timestamp", "时间戳"),
+                description: LocalizedText::new(
                     "Include a unix_ms timestamp column.",
-                    "包含 unix_ms 时间戳列。"
+                    "包含 unix_ms 时间戳列。",
                 ),
                 kind: ParamKind::Bool(true),
             },
@@ -167,39 +174,39 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "report.json_writer",
-        title: lt!("JSON report writer", "JSON 报告写入"),
+        title: LocalizedText::new("JSON report writer", "JSON 报告写入"),
         category: Category::Statistics,
-        description: lt!(
+        description: LocalizedText::new(
             "Writes upstream Metrics or Table to a JSON file (atomic pretty JSON or JSONL log).",
-            "将上游 Metrics 或 Table 写入 JSON 文件（原子覆盖的格式化 JSON 或 JSONL 日志）。"
+            "将上游 Metrics 或 Table 写入 JSON 文件（原子覆盖的格式化 JSON 或 JSONL 日志）。",
         ),
         inputs: &ANY_IN,
         outputs: &[],
         params: &[
             ParamDef {
                 name: "path",
-                label: lt!("Path", "路径"),
-                description: lt!(
+                label: LocalizedText::new("Path", "路径"),
+                description: LocalizedText::new(
                     "Destination JSON or JSONL file path.",
-                    "目标 JSON 或 JSONL 文件路径。"
+                    "目标 JSON 或 JSONL 文件路径。",
                 ),
                 kind: ParamKind::Path(PathKind::SaveFile),
             },
             ParamDef {
                 name: "mode",
-                label: lt!("Mode", "模式"),
-                description: lt!(
+                label: LocalizedText::new("Mode", "模式"),
+                description: LocalizedText::new(
                     "pretty (atomic overwrite) or jsonl (append one JSON object per line).",
-                    "pretty 表示原子覆盖的格式化 JSON，jsonl 表示每行追加一个 JSON 对象。"
+                    "pretty 表示原子覆盖的格式化 JSON，jsonl 表示每行追加一个 JSON 对象。",
                 ),
                 kind: ParamKind::Choice(&JSON_MODES, "pretty"),
             },
             ParamDef {
                 name: "include_timestamp",
-                label: lt!("Timestamp", "时间戳"),
-                description: lt!(
+                label: LocalizedText::new("Timestamp", "时间戳"),
+                description: LocalizedText::new(
                     "Include a unix_ms timestamp field.",
-                    "包含 unix_ms 时间戳字段。"
+                    "包含 unix_ms 时间戳字段。",
                 ),
                 kind: ParamKind::Bool(true),
             },

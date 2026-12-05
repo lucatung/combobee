@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use combobee_utils::lt;
+use combobee_utils::i18n::LocalizedText;
+
 use combobee_vision::io;
 use combobee_vision::point_cloud::{self, SyntheticShape};
 use combobee_vision::point_cloud_io;
@@ -29,19 +30,19 @@ const SYNTHETIC_SHAPES: [OptionDef; 4] = [
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "source.random",
-        title: lt!("Random image", "随机图像"),
+        title: LocalizedText::new("Random image", "随机图像"),
         category: Category::InputOutput,
-        description: lt!(
+        description: LocalizedText::new(
             "Endless noise images for testing. Every run produces the next frame.",
-            "生成连续的噪声测试图像，每次运行输出下一帧。"
+            "生成连续的噪声测试图像，每次运行输出下一帧。",
         ),
         inputs: &[],
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "width",
-                label: lt!("Width", "宽度"),
-                description: lt!("Frame width in pixels.", "帧宽度，单位为像素。"),
+                label: LocalizedText::new("Width", "宽度"),
+                description: LocalizedText::new("Frame width in pixels.", "帧宽度，单位为像素。"),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 4096,
@@ -50,8 +51,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "height",
-                label: lt!("Height", "高度"),
-                description: lt!("Frame height in pixels.", "帧高度，单位为像素。"),
+                label: LocalizedText::new("Height", "高度"),
+                description: LocalizedText::new("Frame height in pixels.", "帧高度，单位为像素。"),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 4096,
@@ -60,10 +61,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "channels",
-                label: lt!("Channels", "通道数"),
-                description: lt!(
+                label: LocalizedText::new("Channels", "通道数"),
+                description: LocalizedText::new(
                     "Samples per pixel: 1 gray, 3 color, 4 color with alpha.",
-                    "每像素采样数：1 为灰度，3 为彩色，4 为带 Alpha 的彩色。"
+                    "每像素采样数：1 为灰度，3 为彩色，4 为带 Alpha 的彩色。",
                 ),
                 kind: ParamKind::Int {
                     min: 1,
@@ -73,16 +74,19 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "sample_type",
-                label: lt!("Sample type", "采样类型"),
-                description: lt!("Numeric type of every sample.", "每个采样值的数值类型。"),
+                label: LocalizedText::new("Sample type", "采样类型"),
+                description: LocalizedText::new(
+                    "Numeric type of every sample.",
+                    "每个采样值的数值类型。",
+                ),
                 kind: ParamKind::Choice(&SAMPLE_TYPES, "u8"),
             },
             ParamDef {
                 name: "seed",
-                label: lt!("Seed", "随机种子"),
-                description: lt!(
+                label: LocalizedText::new("Seed", "随机种子"),
+                description: LocalizedText::new(
                     "Starts the noise sequence; the same seed repeats the same frames.",
-                    "初始化噪声序列；相同种子会重复相同帧。"
+                    "初始化噪声序列；相同种子会重复相同帧。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -95,30 +99,30 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "source.file",
-        title: lt!("Image file", "图像文件"),
+        title: LocalizedText::new("Image file", "图像文件"),
         category: Category::InputOutput,
-        description: lt!(
+        description: LocalizedText::new(
             "A PNG or JPEG file, or every image in a folder, one per run.",
-            "读取 PNG 或 JPEG 文件，或文件夹中的每张图像，每次运行一张。"
+            "读取 PNG 或 JPEG 文件，或文件夹中的每张图像，每次运行一张。",
         ),
         inputs: &[],
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "path",
-                label: lt!("Path", "路径"),
-                description: lt!(
+                label: LocalizedText::new("Path", "路径"),
+                description: LocalizedText::new(
                     "An image file, or a folder with PNG and JPEG files.",
-                    "图像文件，或包含 PNG 和 JPEG 文件的文件夹。"
+                    "图像文件，或包含 PNG 和 JPEG 文件的文件夹。",
                 ),
                 kind: ParamKind::Path(PathKind::FileOrFolder),
             },
             ParamDef {
                 name: "loop",
-                label: lt!("Loop", "循环"),
-                description: lt!(
+                label: LocalizedText::new("Loop", "循环"),
+                description: LocalizedText::new(
                     "Start over after the last file instead of stopping.",
-                    "处理完最后一个文件后从头开始，而不是停止。"
+                    "处理完最后一个文件后从头开始，而不是停止。",
                 ),
                 kind: ParamKind::Bool(true),
             },
@@ -127,20 +131,20 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "export.image",
-        title: lt!("Export image", "导出图像"),
+        title: LocalizedText::new("Export image", "导出图像"),
         category: Category::InputOutput,
-        description: lt!(
+        description: LocalizedText::new(
             "Writes an image to a PNG or JPEG file on disk.",
-            "将图像写入 PNG 或 JPEG 文件。"
+            "将图像写入 PNG 或 JPEG 文件。",
         ),
         inputs: &IMAGE_IN,
         outputs: &[],
         params: &[ParamDef {
             name: "path",
-            label: lt!("Path", "路径"),
-            description: lt!(
+            label: LocalizedText::new("Path", "路径"),
+            description: LocalizedText::new(
                 "Output path ending in .png, .jpg, or .jpeg.",
-                "以 .png、.jpg 或 .jpeg 结尾的输出路径。"
+                "以 .png、.jpg 或 .jpeg 结尾的输出路径。",
             ),
             kind: ParamKind::Path(PathKind::SaveFile),
         }],
@@ -148,25 +152,31 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "source.cloud_synthetic",
-        title: lt!("Synthetic point cloud", "合成点云"),
+        title: LocalizedText::new("Synthetic point cloud", "合成点云"),
         category: Category::InputOutput,
-        description: lt!(
+        description: LocalizedText::new(
             "Generates positions for a synthetic plane, box, sphere, or cylinder point cloud with optional Gaussian noise.",
-            "生成平面、立方体、球体或圆柱合成点云的位置数据，可叠加高斯噪声。"
+            "生成平面、立方体、球体或圆柱合成点云的位置数据，可叠加高斯噪声。",
         ),
         inputs: &[],
         outputs: &CLOUD_OUT,
         params: &[
             ParamDef {
                 name: "shape",
-                label: lt!("Shape", "形状"),
-                description: lt!("Primitive geometry to sample.", "要采样的基本几何体。"),
+                label: LocalizedText::new("Shape", "形状"),
+                description: LocalizedText::new(
+                    "Primitive geometry to sample.",
+                    "要采样的基本几何体。",
+                ),
                 kind: ParamKind::Choice(&SYNTHETIC_SHAPES, "plane"),
             },
             ParamDef {
                 name: "count",
-                label: lt!("Points", "点数"),
-                description: lt!("Number of generated 3D points.", "生成的三维点数。"),
+                label: LocalizedText::new("Points", "点数"),
+                description: LocalizedText::new(
+                    "Number of generated 3D points.",
+                    "生成的三维点数。",
+                ),
                 kind: ParamKind::Int {
                     min: 10,
                     max: 500_000,
@@ -175,8 +185,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "size",
-                label: lt!("Size", "尺寸"),
-                description: lt!("Characteristic extent of the shape.", "形状的特征尺寸。"),
+                label: LocalizedText::new("Size", "尺寸"),
+                description: LocalizedText::new(
+                    "Characteristic extent of the shape.",
+                    "形状的特征尺寸。",
+                ),
                 kind: ParamKind::Float {
                     min: 0.1,
                     max: 10_000.0,
@@ -185,10 +198,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "noise_std",
-                label: lt!("Noise std", "噪声标准差"),
-                description: lt!(
+                label: LocalizedText::new("Noise std", "噪声标准差"),
+                description: LocalizedText::new(
                     "Standard deviation of isotropic Gaussian noise.",
-                    "各向同性高斯噪声的标准差。"
+                    "各向同性高斯噪声的标准差。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.0,
@@ -198,8 +211,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "seed",
-                label: lt!("Seed", "随机种子"),
-                description: lt!("Random seed.", "随机种子。"),
+                label: LocalizedText::new("Seed", "随机种子"),
+                description: LocalizedText::new("Random seed.", "随机种子。"),
                 kind: ParamKind::Int {
                     min: 0,
                     max: u32::MAX as i64,
@@ -211,20 +224,20 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "source.cloud_file",
-        title: lt!("Point cloud file", "点云文件"),
+        title: LocalizedText::new("Point cloud file", "点云文件"),
         category: Category::InputOutput,
-        description: lt!(
+        description: LocalizedText::new(
             "Loads a 3D point cloud from a PLY, PCD, XYZ, or CSV file.",
-            "从 PLY、PCD、XYZ 或 CSV 文件加载三维点云。"
+            "从 PLY、PCD、XYZ 或 CSV 文件加载三维点云。",
         ),
         inputs: &[],
         outputs: &CLOUD_OUT,
         params: &[ParamDef {
             name: "path",
-            label: lt!("Path", "路径"),
-            description: lt!(
+            label: LocalizedText::new("Path", "路径"),
+            description: LocalizedText::new(
                 "Path to a .ply, .pcd, .xyz, or .csv point cloud file.",
-                ".ply、.pcd、.xyz 或 .csv 点云文件的路径。"
+                ".ply、.pcd、.xyz 或 .csv 点云文件的路径。",
             ),
             kind: ParamKind::Path(PathKind::File),
         }],
@@ -232,20 +245,20 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "export.cloud_file",
-        title: lt!("Export point cloud", "导出点云"),
+        title: LocalizedText::new("Export point cloud", "导出点云"),
         category: Category::InputOutput,
-        description: lt!(
+        description: LocalizedText::new(
             "Writes a 3D point cloud to a PLY (binary), PCD (ASCII), XYZ, or CSV file.",
-            "将三维点云写入 PLY（二进制）、PCD（ASCII）、XYZ 或 CSV 文件。"
+            "将三维点云写入 PLY（二进制）、PCD（ASCII）、XYZ 或 CSV 文件。",
         ),
         inputs: &CLOUD_IN,
         outputs: &[],
         params: &[ParamDef {
             name: "path",
-            label: lt!("Path", "路径"),
-            description: lt!(
+            label: LocalizedText::new("Path", "路径"),
+            description: LocalizedText::new(
                 "Output path ending in .ply, .pcd, .xyz, or .csv.",
-                "以 .ply、.pcd、.xyz 或 .csv 结尾的输出路径。"
+                "以 .ply、.pcd、.xyz 或 .csv 结尾的输出路径。",
             ),
             kind: ParamKind::Path(PathKind::SaveFile),
         }],

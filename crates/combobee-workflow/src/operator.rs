@@ -13,7 +13,6 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use combobee_utils::lt;
 use combobee_vision::source::{ImageSource, SourceError};
 use serde::{Deserialize, Serialize};
 
@@ -58,18 +57,18 @@ impl Category {
 
     pub const fn title(self) -> LocalizedText {
         match self {
-            Self::InputOutput => lt!("Input & Output", "输入与输出"),
-            Self::Color => lt!("Color & Intensity", "颜色与亮度"),
-            Self::Filter => lt!("Filters & Edges", "滤波与边缘"),
-            Self::Threshold => lt!("Threshold & Math", "阈值与运算"),
-            Self::Morphology => lt!("Morphology", "形态学"),
-            Self::Geometry => lt!("Geometry & Calibration", "几何与标定"),
-            Self::Analysis => lt!("Analysis & Matching", "分析与匹配"),
-            Self::Convert => lt!("2D ↔ 3D", "2D/3D 转换"),
-            Self::PointCloud => lt!("Point Cloud", "点云"),
-            Self::Statistics => lt!("Statistics & Reports", "统计与报告"),
-            Self::Control => lt!("Logical Control", "逻辑控制"),
-            Self::Communication => lt!("Communication", "通信"),
+            Self::InputOutput => LocalizedText::new("Input & Output", "输入与输出"),
+            Self::Color => LocalizedText::new("Color & Intensity", "颜色与亮度"),
+            Self::Filter => LocalizedText::new("Filters & Edges", "滤波与边缘"),
+            Self::Threshold => LocalizedText::new("Threshold & Math", "阈值与运算"),
+            Self::Morphology => LocalizedText::new("Morphology", "形态学"),
+            Self::Geometry => LocalizedText::new("Geometry & Calibration", "几何与标定"),
+            Self::Analysis => LocalizedText::new("Analysis & Matching", "分析与匹配"),
+            Self::Convert => LocalizedText::new("2D ↔ 3D", "2D/3D 转换"),
+            Self::PointCloud => LocalizedText::new("Point Cloud", "点云"),
+            Self::Statistics => LocalizedText::new("Statistics & Reports", "统计与报告"),
+            Self::Control => LocalizedText::new("Logical Control", "逻辑控制"),
+            Self::Communication => LocalizedText::new("Communication", "通信"),
         }
     }
 }

@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use combobee_utils::lt;
+use combobee_utils::i18n::LocalizedText;
+
 use combobee_vision::morphology::{self, StructuringElement};
 
 use crate::data::Payload;
@@ -19,10 +20,10 @@ const MORPH_SHAPES: [OptionDef; 3] = [
 const MORPH_PARAMS: [ParamDef; 2] = [
     ParamDef {
         name: "radius",
-        label: lt!("Radius", "半径"),
-        description: lt!(
+        label: LocalizedText::new("Radius", "半径"),
+        description: LocalizedText::new(
             "Structuring element radius in pixels.",
-            "结构元素半径，单位为像素。"
+            "结构元素半径，单位为像素。",
         ),
         kind: ParamKind::Int {
             min: 1,
@@ -32,8 +33,8 @@ const MORPH_PARAMS: [ParamDef; 2] = [
     },
     ParamDef {
         name: "shape",
-        label: lt!("Shape", "形状"),
-        description: lt!("Structuring element shape.", "结构元素形状。"),
+        label: LocalizedText::new("Shape", "形状"),
+        description: LocalizedText::new("Structuring element shape.", "结构元素形状。"),
         kind: ParamKind::Choice(&MORPH_SHAPES, "box"),
     },
 ];
@@ -41,11 +42,11 @@ const MORPH_PARAMS: [ParamDef; 2] = [
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "morph.erode",
-        title: lt!("Erode", "腐蚀"),
+        title: LocalizedText::new("Erode", "腐蚀"),
         category: Category::Morphology,
-        description: lt!(
+        description: LocalizedText::new(
             "Morphological erosion (local minimum).",
-            "形态学腐蚀（局部最小值）。"
+            "形态学腐蚀（局部最小值）。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -54,11 +55,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "morph.dilate",
-        title: lt!("Dilate", "膨胀"),
+        title: LocalizedText::new("Dilate", "膨胀"),
         category: Category::Morphology,
-        description: lt!(
+        description: LocalizedText::new(
             "Morphological dilation (local maximum).",
-            "形态学膨胀（局部最大值）。"
+            "形态学膨胀（局部最大值）。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -67,11 +68,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "morph.open",
-        title: lt!("Morph open", "开运算"),
+        title: LocalizedText::new("Morph open", "开运算"),
         category: Category::Morphology,
-        description: lt!(
+        description: LocalizedText::new(
             "Morphological opening (erode then dilate) to remove bright noise.",
-            "形态学开运算（先腐蚀后膨胀），去除高亮噪声。"
+            "形态学开运算（先腐蚀后膨胀），去除高亮噪声。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -80,11 +81,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "morph.close",
-        title: lt!("Morph close", "闭运算"),
+        title: LocalizedText::new("Morph close", "闭运算"),
         category: Category::Morphology,
-        description: lt!(
+        description: LocalizedText::new(
             "Morphological closing (dilate then erode) to fill dark holes.",
-            "形态学闭运算（先膨胀后腐蚀），填充暗色孔洞。"
+            "形态学闭运算（先膨胀后腐蚀），填充暗色孔洞。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -93,11 +94,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "morph.gradient",
-        title: lt!("Morph gradient", "形态学梯度"),
+        title: LocalizedText::new("Morph gradient", "形态学梯度"),
         category: Category::Morphology,
-        description: lt!(
+        description: LocalizedText::new(
             "Morphological gradient (dilate minus erode).",
-            "形态学梯度（膨胀减腐蚀）。"
+            "形态学梯度（膨胀减腐蚀）。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -106,11 +107,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "morph.top_hat",
-        title: lt!("Top hat", "顶帽"),
+        title: LocalizedText::new("Top hat", "顶帽"),
         category: Category::Morphology,
-        description: lt!(
+        description: LocalizedText::new(
             "White top-hat (source minus open) isolating small bright features.",
-            "白顶帽（原图减开运算），分离小而亮的特征。"
+            "白顶帽（原图减开运算），分离小而亮的特征。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -119,11 +120,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "morph.black_hat",
-        title: lt!("Black hat", "黑帽"),
+        title: LocalizedText::new("Black hat", "黑帽"),
         category: Category::Morphology,
-        description: lt!(
+        description: LocalizedText::new(
             "Black hat (close minus source) isolating small dark features.",
-            "黑帽（闭运算减原图），分离小而暗的特征。"
+            "黑帽（闭运算减原图），分离小而暗的特征。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,

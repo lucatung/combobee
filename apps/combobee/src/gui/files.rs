@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use combobee_agent::event::WakeCallback;
-use combobee_utils::i18n::{localized, lt, tr, trf};
+use combobee_utils::i18n::{LocalizedDynamicText, localized};
 use combobee_workflow::Workflow;
 use combobee_workflow::document::{self, DocumentError, EXTENSION};
 use rfd::{AsyncFileDialog, AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
@@ -90,7 +90,7 @@ impl Files {
     /// The window title: the file name, a star while there are unsaved changes, and the app name.
     pub(super) fn title(&self, workflow: &Workflow) -> String {
         let name = self.path.as_deref().and_then(Path::file_name).map_or_else(
-            || tr!("Untitled", "未命名").into(),
+            || localized!("Untitled", "未命名").into(),
             |name| name.to_string_lossy(),
         );
         let star = if self.is_dirty(workflow) { "*" } else { "" };
@@ -197,16 +197,19 @@ impl Files {
             return self.perform(intent, dialogs);
         }
         let name = self.path.as_deref().and_then(Path::file_name).map_or_else(
-            || tr!("the untitled workflow", "未命名的工作流").to_owned(),
+            || localized!("the untitled workflow", "未命名的工作流").to_owned(),
             |name| format!("\"{}\"", name.to_string_lossy()),
         );
         let mut dialog = AsyncMessageDialog::new()
-            .set_title(tr!("Unsaved changes", "未保存的更改"))
-            .set_description(trf!(
-                "Do you want to save the changes to {0}?",
-                "是否保存对 {0} 的更改？",
-                &[&name],
-            ))
+            .set_title(localized!("Unsaved changes", "未保存的更改"))
+            .set_description(
+                LocalizedDynamicText::new(
+                    format!("Do you want to save the changes to {name}?"),
+                    format!("是否保存对 {name} 的更改？"),
+                )
+                .render()
+                .to_owned(),
+            )
             .set_buttons(MessageButtons::YesNoCancel);
         if let Some(window) = &self.window {
             dialog = dialog.set_parent(window.as_ref());
@@ -258,7 +261,11 @@ impl Files {
                 true
             }
             Err(error) => {
-                self.report(lt!("save", "保存"), path, &error);
+                self.report(
+                    combobee_workflow::LocalizedText::new("save", "保存"),
+                    path,
+                    &error,
+                );
                 false
             }
         }
@@ -273,7 +280,11 @@ impl Files {
                 Some(Effect::Replace(workflow))
             }
             Err(error) => {
-                self.report(lt!("open", "打开"), &path, &error);
+                self.report(
+                    combobee_workflow::LocalizedText::new("open", "打开"),
+                    &path,
+                    &error,
+                );
                 None
             }
         }
@@ -281,8 +292,11 @@ impl Files {
 
     fn pick_open_path(&mut self, dialogs: &mut Dialogs) {
         let mut dialog = AsyncFileDialog::new()
-            .set_title(tr!("Open workflow", "打开工作流"))
-            .add_filter(tr!("ComboBee workflow", "ComboBee 工作流"), &[EXTENSION]);
+            .set_title(localized!("Open workflow", "打开工作流"))
+            .add_filter(
+                localized!("ComboBee workflow", "ComboBee 工作流"),
+                &[EXTENSION],
+            );
         if let Some(directory) = self.path.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(directory);
         }
@@ -297,9 +311,12 @@ impl Files {
             |name| name.to_string_lossy().into_owned(),
         );
         let mut dialog = AsyncFileDialog::new()
-            .set_title(tr!("Save workflow", "保存工作流"))
+            .set_title(localized!("Save workflow", "保存工作流"))
             .set_file_name(file_name)
-            .add_filter(tr!("ComboBee workflow", "ComboBee 工作流"), &[EXTENSION]);
+            .add_filter(
+                localized!("ComboBee workflow", "ComboBee 工作流"),
+                &[EXTENSION],
+            );
         if let Some(directory) = self.path.as_deref().and_then(Path::parent) {
             dialog = dialog.set_directory(directory);
         }
@@ -311,11 +328,14 @@ impl Files {
     fn report(&self, action: combobee_workflow::LocalizedText, path: &Path, error: &DocumentError) {
         let mut dialog = AsyncMessageDialog::new()
             .set_level(MessageLevel::Error)
-            .set_title(trf!(
-                "Could not {0} the workflow",
-                "无法{0}工作流",
-                &[localized(action)]
-            ))
+            .set_title(
+                LocalizedDynamicText::new(
+                    format!("Could not {} the workflow", action.english),
+                    format!("无法{}工作流", action.chinese),
+                )
+                .render()
+                .to_owned(),
+            )
             .set_description(format!("{}\n\n{error}", path.display()))
             .set_buttons(MessageButtons::Ok);
         if let Some(window) = &self.window {

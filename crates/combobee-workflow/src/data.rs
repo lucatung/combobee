@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use combobee_utils::lt;
 use combobee_vision::image::Image;
 use combobee_vision::point_cloud::PointCloud;
 use serde::{Deserialize, Serialize};
@@ -61,11 +60,11 @@ impl PortType {
     /// The display label shown in the interface.
     pub const fn title(self) -> LocalizedText {
         match self {
-            Self::Image => lt!("Image", "图像"),
-            Self::PointCloud => lt!("Point Cloud", "点云"),
-            Self::Table => lt!("Table", "表格"),
-            Self::Metrics => lt!("Metrics", "指标"),
-            Self::Any => lt!("Any", "任意类型"),
+            Self::Image => LocalizedText::new("Image", "图像"),
+            Self::PointCloud => LocalizedText::new("Point Cloud", "点云"),
+            Self::Table => LocalizedText::new("Table", "表格"),
+            Self::Metrics => LocalizedText::new("Metrics", "指标"),
+            Self::Any => LocalizedText::new("Any", "任意类型"),
         }
     }
 }

@@ -4,7 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use combobee_utils::lt;
+use combobee_utils::i18n::LocalizedText;
+
 use combobee_vision::calibration::{self, BoardGeometry};
 use combobee_vision::geometry::{self, Interpolation};
 use combobee_vision::io;
@@ -42,19 +43,22 @@ const IMAGE_AND_TRANSFORM_OUT: [PortDef; 2] = [
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "geom.crop",
-        title: lt!("Crop ROI", "裁剪 ROI"),
+        title: LocalizedText::new("Crop ROI", "裁剪 ROI"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Extracts a rectangular region of interest.",
-            "提取矩形感兴趣区域。"
+            "提取矩形感兴趣区域。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "x",
-                label: lt!("X", "X"),
-                description: lt!("Left coordinate in pixels.", "左侧坐标，单位为像素。"),
+                label: LocalizedText::new("X", "X"),
+                description: LocalizedText::new(
+                    "Left coordinate in pixels.",
+                    "左侧坐标，单位为像素。",
+                ),
                 kind: ParamKind::Int {
                     min: 0,
                     max: 65536,
@@ -63,8 +67,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "y",
-                label: lt!("Y", "Y"),
-                description: lt!("Top coordinate in pixels.", "顶部坐标，单位为像素。"),
+                label: LocalizedText::new("Y", "Y"),
+                description: LocalizedText::new(
+                    "Top coordinate in pixels.",
+                    "顶部坐标，单位为像素。",
+                ),
                 kind: ParamKind::Int {
                     min: 0,
                     max: 65536,
@@ -73,8 +80,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "width",
-                label: lt!("Width", "宽度"),
-                description: lt!("ROI width in pixels.", "ROI 宽度，单位为像素。"),
+                label: LocalizedText::new("Width", "宽度"),
+                description: LocalizedText::new("ROI width in pixels.", "ROI 宽度，单位为像素。"),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 65536,
@@ -83,8 +90,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "height",
-                label: lt!("Height", "高度"),
-                description: lt!("ROI height in pixels.", "ROI 高度，单位为像素。"),
+                label: LocalizedText::new("Height", "高度"),
+                description: LocalizedText::new("ROI height in pixels.", "ROI 高度，单位为像素。"),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 65536,
@@ -96,19 +103,22 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "geom.resize",
-        title: lt!("Resize", "缩放"),
+        title: LocalizedText::new("Resize", "缩放"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Resizes an image with nearest, bilinear, or bicubic interpolation.",
-            "使用最近邻、双线性或双三次插值缩放图像。"
+            "使用最近邻、双线性或双三次插值缩放图像。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "width",
-                label: lt!("Width", "宽度"),
-                description: lt!("Output width in pixels.", "输出宽度，单位为像素。"),
+                label: LocalizedText::new("Width", "宽度"),
+                description: LocalizedText::new(
+                    "Output width in pixels.",
+                    "输出宽度，单位为像素。",
+                ),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 16384,
@@ -117,8 +127,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "height",
-                label: lt!("Height", "高度"),
-                description: lt!("Output height in pixels.", "输出高度，单位为像素。"),
+                label: LocalizedText::new("Height", "高度"),
+                description: LocalizedText::new(
+                    "Output height in pixels.",
+                    "输出高度，单位为像素。",
+                ),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 16384,
@@ -127,8 +140,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "interpolation",
-                label: lt!("Interpolation", "插值方式"),
-                description: lt!("Resampling kernel.", "重采样核。"),
+                label: LocalizedText::new("Interpolation", "插值方式"),
+                description: LocalizedText::new("Resampling kernel.", "重采样核。"),
                 kind: ParamKind::Choice(&INTERPOLATIONS, "bilinear"),
             },
         ],
@@ -136,25 +149,25 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "geom.flip",
-        title: lt!("Flip", "翻转"),
+        title: LocalizedText::new("Flip", "翻转"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Flips an image horizontally and/or vertically.",
-            "水平和/或垂直翻转图像。"
+            "水平和/或垂直翻转图像。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "horizontal",
-                label: lt!("Horizontal", "水平翻转"),
-                description: lt!("Mirror left-to-right.", "左右镜像。"),
+                label: LocalizedText::new("Horizontal", "水平翻转"),
+                description: LocalizedText::new("Mirror left-to-right.", "左右镜像。"),
                 kind: ParamKind::Bool(true),
             },
             ParamDef {
                 name: "vertical",
-                label: lt!("Vertical", "垂直翻转"),
-                description: lt!("Mirror top-to-bottom.", "上下镜像。"),
+                label: LocalizedText::new("Vertical", "垂直翻转"),
+                description: LocalizedText::new("Mirror top-to-bottom.", "上下镜像。"),
                 kind: ParamKind::Bool(false),
             },
         ],
@@ -162,21 +175,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "geom.rotate",
-        title: lt!("Rotate", "旋转"),
+        title: LocalizedText::new("Rotate", "旋转"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Rotates an image counter-clockwise around its center.",
-            "围绕图像中心逆时针旋转图像。"
+            "围绕图像中心逆时针旋转图像。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "angle_deg",
-                label: lt!("Angle (deg)", "角度（度）"),
-                description: lt!(
+                label: LocalizedText::new("Angle (deg)", "角度（度）"),
+                description: LocalizedText::new(
                     "Counter-clockwise rotation in degrees.",
-                    "逆时针旋转角度，单位为度。"
+                    "逆时针旋转角度，单位为度。",
                 ),
                 kind: ParamKind::Float {
                     min: -360.0,
@@ -186,8 +199,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "interpolation",
-                label: lt!("Interpolation", "插值方式"),
-                description: lt!("Resampling kernel.", "重采样核。"),
+                label: LocalizedText::new("Interpolation", "插值方式"),
+                description: LocalizedText::new("Resampling kernel.", "重采样核。"),
                 kind: ParamKind::Choice(&INTERPOLATIONS, "bilinear"),
             },
         ],
@@ -195,19 +208,19 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "geom.affine",
-        title: lt!("Affine warp", "仿射变换"),
+        title: LocalizedText::new("Affine warp", "仿射变换"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Warps an image by a 2×3 forward affine matrix [a, b, tx; c, d, ty].",
-            "按 2×3 正向仿射矩阵 [a, b, tx; c, d, ty] 变换图像。"
+            "按 2×3 正向仿射矩阵 [a, b, tx; c, d, ty] 变换图像。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "a",
-                label: lt!("a (m00)", "a (m00)"),
-                description: lt!("X scale / cosine term.", "X 缩放 / 余弦项。"),
+                label: LocalizedText::new("a (m00)", "a (m00)"),
+                description: LocalizedText::new("X scale / cosine term.", "X 缩放 / 余弦项。"),
                 kind: ParamKind::Float {
                     min: -1e4,
                     max: 1e4,
@@ -216,8 +229,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "b",
-                label: lt!("b (m01)", "b (m01)"),
-                description: lt!("X shear / -sine term.", "X 剪切 / 负正弦项。"),
+                label: LocalizedText::new("b (m01)", "b (m01)"),
+                description: LocalizedText::new("X shear / -sine term.", "X 剪切 / 负正弦项。"),
                 kind: ParamKind::Float {
                     min: -1e4,
                     max: 1e4,
@@ -226,10 +239,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "tx",
-                label: lt!("tx", "tx"),
-                description: lt!(
+                label: LocalizedText::new("tx", "tx"),
+                description: LocalizedText::new(
                     "Horizontal translation in pixels.",
-                    "水平平移量，单位为像素。"
+                    "水平平移量，单位为像素。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e5,
@@ -239,8 +252,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "c",
-                label: lt!("c (m10)", "c (m10)"),
-                description: lt!("Y shear / sine term.", "Y 剪切 / 正弦项。"),
+                label: LocalizedText::new("c (m10)", "c (m10)"),
+                description: LocalizedText::new("Y shear / sine term.", "Y 剪切 / 正弦项。"),
                 kind: ParamKind::Float {
                     min: -1e4,
                     max: 1e4,
@@ -249,8 +262,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "d",
-                label: lt!("d (m11)", "d (m11)"),
-                description: lt!("Y scale / cosine term.", "Y 缩放 / 余弦项。"),
+                label: LocalizedText::new("d (m11)", "d (m11)"),
+                description: LocalizedText::new("Y scale / cosine term.", "Y 缩放 / 余弦项。"),
                 kind: ParamKind::Float {
                     min: -1e4,
                     max: 1e4,
@@ -259,10 +272,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "ty",
-                label: lt!("ty", "ty"),
-                description: lt!(
+                label: LocalizedText::new("ty", "ty"),
+                description: LocalizedText::new(
                     "Vertical translation in pixels.",
-                    "垂直平移量，单位为像素。"
+                    "垂直平移量，单位为像素。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e5,
@@ -272,10 +285,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "width",
-                label: lt!("Width", "宽度"),
-                description: lt!(
+                label: LocalizedText::new("Width", "宽度"),
+                description: LocalizedText::new(
                     "Output width in pixels (0 keeps input width).",
-                    "输出宽度，单位为像素；0 表示保持输入宽度。"
+                    "输出宽度，单位为像素；0 表示保持输入宽度。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -285,10 +298,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "height",
-                label: lt!("Height", "高度"),
-                description: lt!(
+                label: LocalizedText::new("Height", "高度"),
+                description: LocalizedText::new(
                     "Output height in pixels (0 keeps input height).",
-                    "输出高度，单位为像素；0 表示保持输入高度。"
+                    "输出高度，单位为像素；0 表示保持输入高度。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -298,8 +311,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "interpolation",
-                label: lt!("Interpolation", "插值方式"),
-                description: lt!("Resampling kernel.", "重采样核。"),
+                label: LocalizedText::new("Interpolation", "插值方式"),
+                description: LocalizedText::new("Resampling kernel.", "重采样核。"),
                 kind: ParamKind::Choice(&INTERPOLATIONS, "bilinear"),
             },
         ],
@@ -307,21 +320,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "geom.align",
-        title: lt!("Coordinate align", "坐标对齐"),
+        title: LocalizedText::new("Coordinate align", "坐标对齐"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Rigidly aligns an image to a canonical reference frame using a detected pose from template matching, blobs, or a loop item.",
-            "根据模板匹配、连通域或循环项检测到的位姿，将图像刚性对齐到标准参考坐标系。"
+            "根据模板匹配、连通域或循环项检测到的位姿，将图像刚性对齐到标准参考坐标系。",
         ),
         inputs: &IMAGE_AND_POSE_IN,
         outputs: &IMAGE_AND_TRANSFORM_OUT,
         params: &[
             ParamDef {
                 name: "match_index",
-                label: lt!("Match index", "匹配索引"),
-                description: lt!(
+                label: LocalizedText::new("Match index", "匹配索引"),
+                description: LocalizedText::new(
                     "Zero-based row index when pose input is a Table.",
-                    "当位姿输入为表格时的从零开始行索引。"
+                    "当位姿输入为表格时的从零开始行索引。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -331,19 +344,19 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "use_image_center",
-                label: lt!("Align to center", "对齐到中心"),
-                description: lt!(
+                label: LocalizedText::new("Align to center", "对齐到中心"),
+                description: LocalizedText::new(
                     "Place the matched pose at the output image center instead of (ref_x, ref_y).",
-                    "将匹配位姿对齐到输出图像中心，而非 (ref_x, ref_y)。"
+                    "将匹配位姿对齐到输出图像中心，而非 (ref_x, ref_y)。",
                 ),
                 kind: ParamKind::Bool(true),
             },
             ParamDef {
                 name: "ref_x",
-                label: lt!("Ref X", "参考 X"),
-                description: lt!(
+                label: LocalizedText::new("Ref X", "参考 X"),
+                description: LocalizedText::new(
                     "Target X coordinate in pixels (used when Align to center is off).",
-                    "目标 X 坐标（像素，关闭“对齐到中心”时生效）。"
+                    "目标 X 坐标（像素，关闭“对齐到中心”时生效）。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e5,
@@ -353,10 +366,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "ref_y",
-                label: lt!("Ref Y", "参考 Y"),
-                description: lt!(
+                label: LocalizedText::new("Ref Y", "参考 Y"),
+                description: LocalizedText::new(
                     "Target Y coordinate in pixels (used when Align to center is off).",
-                    "目标 Y 坐标（像素，关闭“对齐到中心”时生效）。"
+                    "目标 Y 坐标（像素，关闭“对齐到中心”时生效）。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e5,
@@ -366,10 +379,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "ref_angle_deg",
-                label: lt!("Ref angle (deg)", "参考角度 (度)"),
-                description: lt!(
+                label: LocalizedText::new("Ref angle (deg)", "参考角度 (度)"),
+                description: LocalizedText::new(
                     "Target orientation angle in degrees.",
-                    "目标方向角度，单位为度。"
+                    "目标方向角度，单位为度。",
                 ),
                 kind: ParamKind::Float {
                     min: -360.0,
@@ -379,10 +392,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "width",
-                label: lt!("Width", "宽度"),
-                description: lt!(
+                label: LocalizedText::new("Width", "宽度"),
+                description: LocalizedText::new(
                     "Output width in pixels (0 keeps input width).",
-                    "输出宽度，单位为像素；0 表示保持输入宽度。"
+                    "输出宽度，单位为像素；0 表示保持输入宽度。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -392,10 +405,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "height",
-                label: lt!("Height", "高度"),
-                description: lt!(
+                label: LocalizedText::new("Height", "高度"),
+                description: LocalizedText::new(
                     "Output height in pixels (0 keeps input height).",
-                    "输出高度，单位为像素；0 表示保持输入高度。"
+                    "输出高度，单位为像素；0 表示保持输入高度。",
                 ),
                 kind: ParamKind::Int {
                     min: 0,
@@ -405,16 +418,16 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "interpolation",
-                label: lt!("Interpolation", "插值方式"),
-                description: lt!("Resampling kernel.", "重采样核。"),
+                label: LocalizedText::new("Interpolation", "插值方式"),
+                description: LocalizedText::new("Resampling kernel.", "重采样核。"),
                 kind: ParamKind::Choice(&INTERPOLATIONS, "bilinear"),
             },
             ParamDef {
                 name: "fail_on_no_match",
-                label: lt!("Fail if missing", "无匹配时报错"),
-                description: lt!(
+                label: LocalizedText::new("Fail if missing", "无匹配时报错"),
+                description: LocalizedText::new(
                     "Fail the node when no match row exists; otherwise pass through unaligned.",
-                    "无匹配行时报错失败；否则直接透传未对齐图像。"
+                    "无匹配行时报错失败；否则直接透传未对齐图像。",
                 ),
                 kind: ParamKind::Bool(false),
             },
@@ -423,19 +436,22 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "geom.undistort",
-        title: lt!("Undistort", "去畸变"),
+        title: LocalizedText::new("Undistort", "去畸变"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Removes Brown-Conrady radial and tangential lens distortion.",
-            "去除径向和切向镜头畸变。"
+            "去除径向和切向镜头畸变。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "fx",
-                label: lt!("fx", "fx"),
-                description: lt!("Focal length X in pixels.", "X 方向焦距，单位为像素。"),
+                label: LocalizedText::new("fx", "fx"),
+                description: LocalizedText::new(
+                    "Focal length X in pixels.",
+                    "X 方向焦距，单位为像素。",
+                ),
                 kind: ParamKind::Float {
                     min: 1.0,
                     max: 1e6,
@@ -444,8 +460,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "fy",
-                label: lt!("fy", "fy"),
-                description: lt!("Focal length Y in pixels.", "Y 方向焦距，单位为像素。"),
+                label: LocalizedText::new("fy", "fy"),
+                description: LocalizedText::new(
+                    "Focal length Y in pixels.",
+                    "Y 方向焦距，单位为像素。",
+                ),
                 kind: ParamKind::Float {
                     min: 1.0,
                     max: 1e6,
@@ -454,10 +473,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "cx",
-                label: lt!("cx", "cx"),
-                description: lt!(
+                label: LocalizedText::new("cx", "cx"),
+                description: LocalizedText::new(
                     "Principal point X in pixels.",
-                    "主点的 X 坐标，单位为像素。"
+                    "主点的 X 坐标，单位为像素。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e5,
@@ -467,10 +486,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "cy",
-                label: lt!("cy", "cy"),
-                description: lt!(
+                label: LocalizedText::new("cy", "cy"),
+                description: LocalizedText::new(
                     "Principal point Y in pixels.",
-                    "主点的 Y 坐标，单位为像素。"
+                    "主点的 Y 坐标，单位为像素。",
                 ),
                 kind: ParamKind::Float {
                     min: -1e5,
@@ -480,8 +499,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "k1",
-                label: lt!("k1", "k1"),
-                description: lt!("First radial distortion coefficient.", "第一径向畸变系数。"),
+                label: LocalizedText::new("k1", "k1"),
+                description: LocalizedText::new(
+                    "First radial distortion coefficient.",
+                    "第一径向畸变系数。",
+                ),
                 kind: ParamKind::Float {
                     min: -10.0,
                     max: 10.0,
@@ -490,10 +512,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "k2",
-                label: lt!("k2", "k2"),
-                description: lt!(
+                label: LocalizedText::new("k2", "k2"),
+                description: LocalizedText::new(
                     "Second radial distortion coefficient.",
-                    "第二径向畸变系数。"
+                    "第二径向畸变系数。",
                 ),
                 kind: ParamKind::Float {
                     min: -10.0,
@@ -503,10 +525,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "p1",
-                label: lt!("p1", "p1"),
-                description: lt!(
+                label: LocalizedText::new("p1", "p1"),
+                description: LocalizedText::new(
                     "First tangential distortion coefficient.",
-                    "第一切向畸变系数。"
+                    "第一切向畸变系数。",
                 ),
                 kind: ParamKind::Float {
                     min: -10.0,
@@ -516,10 +538,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "p2",
-                label: lt!("p2", "p2"),
-                description: lt!(
+                label: LocalizedText::new("p2", "p2"),
+                description: LocalizedText::new(
                     "Second tangential distortion coefficient.",
-                    "第二切向畸变系数。"
+                    "第二切向畸变系数。",
                 ),
                 kind: ParamKind::Float {
                     min: -10.0,
@@ -532,11 +554,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "geom.undistort_calibrated",
-        title: lt!("Undistort from calibration", "按标定去畸变"),
+        title: LocalizedText::new("Undistort from calibration", "按标定去畸变"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Removes lens distortion using camera intrinsics Metrics produced by calib.calibrate_camera.",
-            "使用 calib.calibrate_camera 生成的相机内参 Metrics 去除镜头畸变。"
+            "使用 calib.calibrate_camera 生成的相机内参 Metrics 去除镜头畸变。",
         ),
         inputs: &IMAGE_AND_CAMERA_IN,
         outputs: &IMAGE_OUT,
@@ -545,21 +567,21 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "calib.detect_checkerboard",
-        title: lt!("Detect checkerboard", "检测棋盘格"),
+        title: LocalizedText::new("Detect checkerboard", "检测棋盘格"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Detects checkerboard saddle corners and assembles a calibration grid.",
-            "检测棋盘格角点并生长成棋盘格。"
+            "检测棋盘格角点并生长成棋盘格。",
         ),
         inputs: &IMAGE_IN,
         outputs: &TABLE_AND_METRICS_OUT,
         params: &[
             ParamDef {
                 name: "sigma",
-                label: lt!("Sigma", "标准差"),
-                description: lt!(
+                label: LocalizedText::new("Sigma", "标准差"),
+                description: LocalizedText::new(
                     "Gaussian smoothing sigma before Hessian detection.",
-                    "Hessian 检测前高斯平滑的标准差。"
+                    "Hessian 检测前高斯平滑的标准差。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.5,
@@ -569,8 +591,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "rows",
-                label: lt!("Rows", "行数"),
-                description: lt!("Interior corner rows.", "内部角点行数。"),
+                label: LocalizedText::new("Rows", "行数"),
+                description: LocalizedText::new("Interior corner rows.", "内部角点行数。"),
                 kind: ParamKind::Int {
                     min: 2,
                     max: 64,
@@ -579,8 +601,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "cols",
-                label: lt!("Cols", "列数"),
-                description: lt!("Interior corner columns.", "内部角点列数。"),
+                label: LocalizedText::new("Cols", "列数"),
+                description: LocalizedText::new("Interior corner columns.", "内部角点列数。"),
                 kind: ParamKind::Int {
                     min: 2,
                     max: 64,
@@ -592,28 +614,28 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "calib.calibrate_camera",
-        title: lt!("Calibrate camera", "相机标定"),
+        title: LocalizedText::new("Calibrate camera", "相机标定"),
         category: Category::Geometry,
-        description: lt!(
+        description: LocalizedText::new(
             "Calibrates pinhole intrinsics and Brown-Conrady distortion from a folder of 3+ checkerboard images.",
-            "从包含 3 张以上棋盘格图像的文件夹标定针孔内参和畸变。"
+            "从包含 3 张以上棋盘格图像的文件夹标定针孔内参和畸变。",
         ),
         inputs: &[],
         outputs: &TABLE_AND_METRICS_OUT,
         params: &[
             ParamDef {
                 name: "path",
-                label: lt!("Folder", "文件夹"),
-                description: lt!(
+                label: LocalizedText::new("Folder", "文件夹"),
+                description: LocalizedText::new(
                     "Folder containing 3 or more checkerboard PNG/JPEG images.",
-                    "包含至少 3 张棋盘格 PNG/JPEG 图像的文件夹。"
+                    "包含至少 3 张棋盘格 PNG/JPEG 图像的文件夹。",
                 ),
                 kind: ParamKind::Path(PathKind::Folder),
             },
             ParamDef {
                 name: "rows",
-                label: lt!("Rows", "行数"),
-                description: lt!("Interior corner rows.", "内部角点行数。"),
+                label: LocalizedText::new("Rows", "行数"),
+                description: LocalizedText::new("Interior corner rows.", "内部角点行数。"),
                 kind: ParamKind::Int {
                     min: 2,
                     max: 64,
@@ -622,8 +644,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "cols",
-                label: lt!("Cols", "列数"),
-                description: lt!("Interior corner columns.", "内部角点列数。"),
+                label: LocalizedText::new("Cols", "列数"),
+                description: LocalizedText::new("Interior corner columns.", "内部角点列数。"),
                 kind: ParamKind::Int {
                     min: 2,
                     max: 64,
@@ -632,10 +654,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "square_width",
-                label: lt!("Square width", "方格宽度"),
-                description: lt!(
+                label: LocalizedText::new("Square width", "方格宽度"),
+                description: LocalizedText::new(
                     "Physical width of one checkerboard square (e.g. mm).",
-                    "一个棋盘格方格的实际宽度，例如毫米。"
+                    "一个棋盘格方格的实际宽度，例如毫米。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.01,
@@ -645,10 +667,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "square_height",
-                label: lt!("Square height", "方格高度"),
-                description: lt!(
+                label: LocalizedText::new("Square height", "方格高度"),
+                description: LocalizedText::new(
                     "Physical height of one checkerboard square (e.g. mm).",
-                    "一个棋盘格方格的实际高度，例如毫米。"
+                    "一个棋盘格方格的实际高度，例如毫米。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.01,
@@ -658,10 +680,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "sigma",
-                label: lt!("Sigma", "标准差"),
-                description: lt!(
+                label: LocalizedText::new("Sigma", "标准差"),
+                description: LocalizedText::new(
                     "Gaussian smoothing sigma for corner detection.",
-                    "角点检测使用的高斯平滑标准差。"
+                    "角点检测使用的高斯平滑标准差。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.5,

@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use combobee_utils::lt;
+use combobee_utils::i18n::LocalizedText;
+
 use combobee_vision::color::{self, GrayscaleStandard};
 
 use crate::data::{Payload, PortDef, PortType};
@@ -34,20 +35,20 @@ const RGBA_PORTS: [PortDef; 4] = [
 pub(super) const OPERATORS: &[Operator] = &[
     Operator {
         id: "color.grayscale",
-        title: lt!("Grayscale", "灰度化"),
+        title: LocalizedText::new("Grayscale", "灰度化"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Converts an RGB image to single-channel grayscale.",
-            "将 RGB 图像转换为单通道灰度图像。"
+            "将 RGB 图像转换为单通道灰度图像。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[ParamDef {
             name: "standard",
-            label: lt!("Method", "方法"),
-            description: lt!(
+            label: LocalizedText::new("Method", "方法"),
+            description: LocalizedText::new(
                 "BT.709/BT.601 luminance weights or the arithmetic RGB mean.",
-                "使用 BT.709/BT.601 亮度权重或 RGB 算术平均值。"
+                "使用 BT.709/BT.601 亮度权重或 RGB 算术平均值。",
             ),
             kind: ParamKind::Choice(&GRAYSCALE_STANDARDS, "bt709"),
         }],
@@ -55,20 +56,20 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "color.convert_space",
-        title: lt!("Convert color space", "颜色空间转换"),
+        title: LocalizedText::new("Convert color space", "颜色空间转换"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Converts between RGB and HSV, producing a 3-channel f32 image.",
-            "在 RGB 与 HSV 之间转换，输出三通道 f32 图像。"
+            "在 RGB 与 HSV 之间转换，输出三通道 f32 图像。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[ParamDef {
             name: "conversion",
-            label: lt!("Conversion", "转换"),
-            description: lt!(
+            label: LocalizedText::new("Conversion", "转换"),
+            description: LocalizedText::new(
                 "Source and destination color spaces.",
-                "源颜色空间和目标颜色空间。"
+                "源颜色空间和目标颜色空间。",
             ),
             kind: ParamKind::Choice(&COLOR_SPACE_CONVERSIONS, "rgb_to_hsv"),
         }],
@@ -76,11 +77,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "color.split_rgb",
-        title: lt!("Split RGB", "分离 RGB"),
+        title: LocalizedText::new("Split RGB", "分离 RGB"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Splits a 3- or 4-channel image into separate R, G, and B images.",
-            "将三或四通道图像拆分为独立的 R、G、B 图像。"
+            "将三或四通道图像拆分为独立的 R、G、B 图像。",
         ),
         inputs: &IMAGE_IN,
         outputs: &RGB_PORTS,
@@ -89,11 +90,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "color.merge_rgb",
-        title: lt!("Merge RGB", "合并 RGB"),
+        title: LocalizedText::new("Merge RGB", "合并 RGB"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Merges three single-channel images into one 3-channel RGB image.",
-            "将三张单通道图像合并为一张三通道 RGB 图像。"
+            "将三张单通道图像合并为一张三通道 RGB 图像。",
         ),
         inputs: &RGB_PORTS,
         outputs: &IMAGE_OUT,
@@ -102,11 +103,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "color.split_rgba",
-        title: lt!("Split RGBA", "分离 RGBA"),
+        title: LocalizedText::new("Split RGBA", "分离 RGBA"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Splits a 4-channel image into separate R, G, B, and A images.",
-            "将四通道图像拆分为独立的 R、G、B、A 图像。"
+            "将四通道图像拆分为独立的 R、G、B、A 图像。",
         ),
         inputs: &IMAGE_IN,
         outputs: &RGBA_PORTS,
@@ -115,11 +116,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "color.merge_rgba",
-        title: lt!("Merge RGBA", "合并 RGBA"),
+        title: LocalizedText::new("Merge RGBA", "合并 RGBA"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Merges four single-channel images into one 4-channel RGBA image.",
-            "将四张单通道图像合并为一张四通道 RGBA 图像。"
+            "将四张单通道图像合并为一张四通道 RGBA 图像。",
         ),
         inputs: &RGBA_PORTS,
         outputs: &IMAGE_OUT,
@@ -128,18 +129,18 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "color.extract_channel",
-        title: lt!("Extract channel", "提取通道"),
+        title: LocalizedText::new("Extract channel", "提取通道"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Extracts one channel by 0-based index from any multi-channel image.",
-            "按从零开始的索引从任意多通道图像中提取一个通道。"
+            "按从零开始的索引从任意多通道图像中提取一个通道。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[ParamDef {
             name: "channel",
-            label: lt!("Channel", "通道"),
-            description: lt!("0-based channel index.", "从零开始的通道索引。"),
+            label: LocalizedText::new("Channel", "通道"),
+            description: LocalizedText::new("0-based channel index.", "从零开始的通道索引。"),
             kind: ParamKind::Int {
                 min: 0,
                 max: 3,
@@ -150,37 +151,40 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "image.convert_type",
-        title: lt!("Convert sample type", "转换采样类型"),
+        title: LocalizedText::new("Convert sample type", "转换采样类型"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Converts every sample to the selected numeric type.",
-            "将所有采样值转换为所选的数值类型。"
+            "将所有采样值转换为所选的数值类型。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[ParamDef {
             name: "sample_type",
-            label: lt!("Sample type", "采样类型"),
-            description: lt!("Destination sample type.", "目标采样类型。"),
+            label: LocalizedText::new("Sample type", "采样类型"),
+            description: LocalizedText::new("Destination sample type.", "目标采样类型。"),
             kind: ParamKind::Choice(&SAMPLE_TYPES, "f32"),
         }],
         behavior: Behavior::Transform(run_convert_type),
     },
     Operator {
         id: "image.normalize",
-        title: lt!("Normalize", "归一化"),
+        title: LocalizedText::new("Normalize", "归一化"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Linearly rescales each channel's [min, max] range to [out_min, out_max].",
-            "将每个通道的 [min, max] 范围线性缩放到 [out_min, out_max]。"
+            "将每个通道的 [min, max] 范围线性缩放到 [out_min, out_max]。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "out_min",
-                label: lt!("Min", "最小"),
-                description: lt!("Lower bound of the output range.", "输出范围下限。"),
+                label: LocalizedText::new("Min", "最小"),
+                description: LocalizedText::new(
+                    "Lower bound of the output range.",
+                    "输出范围下限。",
+                ),
                 kind: ParamKind::Float {
                     min: -1e9,
                     max: 1e9,
@@ -189,8 +193,11 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "out_max",
-                label: lt!("Max", "最大"),
-                description: lt!("Upper bound of the output range.", "输出范围上限。"),
+                label: LocalizedText::new("Max", "最大"),
+                description: LocalizedText::new(
+                    "Upper bound of the output range.",
+                    "输出范围上限。",
+                ),
                 kind: ParamKind::Float {
                     min: -1e9,
                     max: 1e9,
@@ -202,20 +209,20 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "image.gamma",
-        title: lt!("Gamma", "伽马校正"),
+        title: LocalizedText::new("Gamma", "伽马校正"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Applies per-channel gamma correction.",
-            "对每个通道应用伽马校正。"
+            "对每个通道应用伽马校正。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[ParamDef {
             name: "gamma",
-            label: lt!("Gamma", "伽马"),
-            description: lt!(
+            label: LocalizedText::new("Gamma", "伽马"),
+            description: LocalizedText::new(
                 "Exponent (< 1 brightens midtones, > 1 darkens).",
-                "指数；小于 1 会提亮中间调，大于 1 会压暗中间调。"
+                "指数；小于 1 会提亮中间调，大于 1 会压暗中间调。",
             ),
             kind: ParamKind::Float {
                 min: 0.05,
@@ -227,11 +234,11 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "image.hist_equalize",
-        title: lt!("Histogram equalize", "直方图均衡"),
+        title: LocalizedText::new("Histogram equalize", "直方图均衡"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Equalizes each channel's intensity histogram.",
-            "均衡每个通道的强度直方图。"
+            "均衡每个通道的强度直方图。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -240,19 +247,19 @@ pub(super) const OPERATORS: &[Operator] = &[
     },
     Operator {
         id: "image.clahe",
-        title: lt!("CLAHE", "CLAHE"),
+        title: LocalizedText::new("CLAHE", "CLAHE"),
         category: Category::Color,
-        description: lt!(
+        description: LocalizedText::new(
             "Contrast Limited Adaptive Histogram Equalization.",
-            "限制对比度自适应直方图均衡。"
+            "限制对比度自适应直方图均衡。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
         params: &[
             ParamDef {
                 name: "grid_x",
-                label: lt!("Tiles X", "X 分块数"),
-                description: lt!("Horizontal tile count.", "水平分块数。"),
+                label: LocalizedText::new("Tiles X", "X 分块数"),
+                description: LocalizedText::new("Horizontal tile count.", "水平分块数。"),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 64,
@@ -261,8 +268,8 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "grid_y",
-                label: lt!("Tiles Y", "Y 分块数"),
-                description: lt!("Vertical tile count.", "垂直分块数。"),
+                label: LocalizedText::new("Tiles Y", "Y 分块数"),
+                description: LocalizedText::new("Vertical tile count.", "垂直分块数。"),
                 kind: ParamKind::Int {
                     min: 1,
                     max: 64,
@@ -271,10 +278,10 @@ pub(super) const OPERATORS: &[Operator] = &[
             },
             ParamDef {
                 name: "clip_limit",
-                label: lt!("Clip limit", "裁剪上限"),
-                description: lt!(
+                label: LocalizedText::new("Clip limit", "裁剪上限"),
+                description: LocalizedText::new(
                     "Relative histogram bin clip limit.",
-                    "直方图区间的相对裁剪上限。"
+                    "直方图区间的相对裁剪上限。",
                 ),
                 kind: ParamKind::Float {
                     min: 0.1,

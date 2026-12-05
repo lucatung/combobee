@@ -12,7 +12,7 @@ use egui::{
 
 use combobee::agent::dispatch::Dispatcher;
 use combobee::agent::host::{AgentHost, ProviderChoice};
-use combobee_utils::i18n::{LocalizedDynamicText, localized, localized_error, lt, tr};
+use combobee_utils::i18n::{LocalizedDynamicText, localized};
 use combobee_workflow::Workbench;
 
 use super::theme;
@@ -137,18 +137,21 @@ impl Chat {
     /// prompts, which fill the composer when clicked.
     fn empty_state(&mut self, ui: &mut Ui) {
         const EXAMPLES: [combobee_workflow::LocalizedText; 2] = [
-            lt!("What operators are available?", "有哪些可用的算子？"),
-            lt!(
+            combobee_workflow::LocalizedText::new(
+                "What operators are available?",
+                "有哪些可用的算子？",
+            ),
+            combobee_workflow::LocalizedText::new(
                 "Blur a random image with a Gaussian filter and run it",
-                "用高斯滤波模糊一张随机图像并运行"
+                "用高斯滤波模糊一张随机图像并运行",
             ),
         ];
         ui.add_space(36.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new(tr!("No conversation yet", "还没有对话")).heading());
+            ui.label(RichText::new(localized!("No conversation yet", "还没有对话")).heading());
             if self.host.session.is_none() {
                 ui.label(
-                    RichText::new(tr!(
+                    RichText::new(localized!(
                         "Connect a model provider above to chat with the agent.",
                         "在上方连接模型服务商，即可与智能体对话。"
                     ))
@@ -157,7 +160,7 @@ impl Chat {
                 return;
             }
             ui.label(
-                RichText::new(tr!(
+                RichText::new(localized!(
                     "Ask the agent to build or run a workflow.",
                     "让智能体搭建或运行工作流。"
                 ))
@@ -165,7 +168,7 @@ impl Chat {
             );
             ui.add_space(10.0);
             for example in EXAMPLES {
-                let prompt = localized(example);
+                let prompt = (example).render();
                 let chip = egui::Button::new(RichText::new(prompt).color(theme::TEXT_DIM)).wrap();
                 if ui.add(chip).clicked() {
                     self.input = prompt.to_owned();
@@ -188,9 +191,9 @@ impl Chat {
                 ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let label = if self.settings_open {
-                            tr!("Hide", "收起")
+                            localized!("Hide", "收起")
                         } else {
-                            tr!("Expand", "展开")
+                            localized!("Expand", "展开")
                         };
                         if ui.button(label).clicked() {
                             self.settings_open = !self.settings_open;
@@ -200,7 +203,10 @@ impl Chat {
                                 Some((provider, model)) => {
                                     (format!("{provider} · {model}"), theme::OK)
                                 }
-                                None => (tr!("Not connected", "未连接").into(), theme::TEXT_FAINT),
+                                None => (
+                                    localized!("Not connected", "未连接").into(),
+                                    theme::TEXT_FAINT,
+                                ),
                             };
                             let (dot, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
                             ui.painter().circle_filled(dot.center(), 4.5, color);
@@ -232,7 +238,7 @@ impl Chat {
                     });
                 ui.checkbox(
                     &mut self.manual_model_entry,
-                    tr!("Enter model manually", "手动输入模型"),
+                    localized!("Enter model manually", "手动输入模型"),
                 );
             });
             if previous != self.provider {
@@ -248,7 +254,7 @@ impl Chat {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.model)
                         .desired_width(f32::INFINITY)
-                        .hint_text(tr!("Model name", "模型名称")),
+                        .hint_text(localized!("Model name", "模型名称")),
                 );
             } else {
                 ui.horizontal(|ui| {
@@ -256,7 +262,7 @@ impl Chat {
                         if ui
                             .add_enabled(
                                 !self.host.loading_models,
-                                egui::Button::new(tr!("Refresh", "刷新")),
+                                egui::Button::new(localized!("Refresh", "刷新")),
                             )
                             .clicked()
                         {
@@ -266,16 +272,16 @@ impl Chat {
                             .width(ui.available_width())
                             .truncate()
                             .selected_text(if self.model.is_empty() {
-                                tr!("Select model", "选择模型")
+                                localized!("Select model", "选择模型")
                             } else {
                                 &self.model
                             })
                             .show_ui(ui, |ui| {
                                 if self.host.models.is_empty() {
                                     ui.label(if self.host.loading_models {
-                                        tr!("Loading models...", "正在加载模型…")
+                                        localized!("Loading models...", "正在加载模型…")
                                     } else {
-                                        tr!("No models listed", "没有可用模型")
+                                        localized!("No models listed", "没有可用模型")
                                     });
                                 }
                                 for model in &self.host.models {
@@ -301,7 +307,7 @@ impl Chat {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             let idle = !self.host.busy() && !self.host.checking;
-            let connect = egui::Button::new(tr!("Connect", "连接"));
+            let connect = egui::Button::new(localized!("Connect", "连接"));
             if ui
                 .add_enabled(idle && self.host.session.is_none(), connect)
                 .clicked()
@@ -309,45 +315,59 @@ impl Chat {
                 match self.host.connect_environment(self.provider, &self.model) {
                     Ok(()) => {
                         self.connected = Some((self.provider, self.model.clone()));
-                        self.status = Some(lt!("Session opened", "会话已建立").into());
+                        self.status =
+                            Some(LocalizedDynamicText::new("Session opened", "会话已建立"));
                         self.settings_open = false;
                     }
-                    Err(error) => self.status = Some(localized_error(error)),
+                    Err(error) => {
+                        self.status = Some(LocalizedDynamicText::new(
+                            format!("Error: {error}"),
+                            format!("错误：{error}"),
+                        ));
+                    }
                 }
             }
             if ui
                 .add_enabled(
                     self.host.session.is_some() && idle,
-                    egui::Button::new(tr!("Disconnect", "断开连接")),
+                    egui::Button::new(localized!("Disconnect", "断开连接")),
                 )
                 .clicked()
             {
                 match self.host.disconnect() {
                     Ok(()) => self.connected = None,
-                    Err(error) => self.status = Some(localized_error(error)),
+                    Err(error) => {
+                        self.status = Some(LocalizedDynamicText::new(
+                            format!("Error: {error}"),
+                            format!("错误：{error}"),
+                        ));
+                    }
                 }
             }
             if ui
                 .add_enabled(
                     self.host.session.is_some() && !self.host.checking,
-                    egui::Button::new(tr!("Check", "检测")),
+                    egui::Button::new(localized!("Check", "检测")),
                 )
-                .on_hover_text(tr!(
+                .on_hover_text(localized!(
                     "Send a small request to confirm the provider answers",
                     "发送一个小请求，确认服务商可用"
                 ))
                 .clicked()
                 && let Err(error) = self.host.check()
             {
-                self.status = Some(localized_error(error));
+                self.status = Some(LocalizedDynamicText::new(
+                    format!("Error: {error}"),
+                    format!("错误：{error}"),
+                ));
             }
         });
         if self.connected.is_some() {
             ui.label(RichText::new(self.host.provider_status.render()).color(theme::TEXT_DIM));
         }
         let note = match &self.connected {
-            Some((choice, _)) => localized(connection_warning(*choice)),
-            None => tr!(
+            Some((choice, _)) => (connection_warning(*choice)).render(),
+            None => localized!(
                 "Offline until you connect. Only the model list, Check, and Send contact the provider.",
                 "连接前处于离线状态。只有模型列表、检测和发送会联系服务商。"
             ),
@@ -373,13 +393,13 @@ impl Chat {
                     egui::TextEdit::multiline(&mut self.input)
                         .id(input_id)
                         .frame(Frame::NONE)
-                        .hint_text(tr!("Message the agent", "给智能体发消息"))
+                        .hint_text(localized!("Message the agent", "给智能体发消息"))
                         .desired_rows(2)
                         .desired_width(f32::INFINITY),
                 );
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(tr!(
+                        RichText::new(localized!(
                             "Enter sends · Shift+Enter adds a line",
                             "Enter 发送 · Shift+Enter 换行"
                         ))
@@ -389,14 +409,14 @@ impl Chat {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if self.host.busy() {
                             let stop = egui::Button::new(
-                                RichText::new(tr!("Stop", "停止")).color(theme::ERROR),
+                                RichText::new(localized!("Stop", "停止")).color(theme::ERROR),
                             );
                             if ui.add(stop).clicked() {
                                 self.host.stop_turn();
                             }
                             ui.add(egui::Spinner::new().size(18.0));
                         } else {
-                            let button = egui::Button::new(tr!("Send", "发送"));
+                            let button = egui::Button::new(localized!("Send", "发送"));
                             if ui.add_enabled(can_send, button).clicked() {
                                 send = true;
                             }
@@ -407,7 +427,12 @@ impl Chat {
         if send && !self.input.trim().is_empty() {
             match self.host.send(self.input.clone()) {
                 Ok(()) => self.input.clear(),
-                Err(error) => self.status = Some(localized_error(error)),
+                Err(error) => {
+                    self.status = Some(LocalizedDynamicText::new(
+                        format!("Error: {error}"),
+                        format!("错误：{error}"),
+                    ));
+                }
             }
         }
         if let Some(status) = &self.host.status {
@@ -447,17 +472,17 @@ fn consume_submit_key(ui: &Ui) -> bool {
 
 fn connection_warning(choice: ProviderChoice) -> combobee_workflow::LocalizedText {
     match choice {
-        ProviderChoice::OpenAi => lt!(
+        ProviderChoice::OpenAi => combobee_workflow::LocalizedText::new(
             "Send, Check, and refresh use the remote OpenAI API.",
-            "发送、检测和刷新会使用远程 OpenAI API。"
+            "发送、检测和刷新会使用远程 OpenAI API。",
         ),
-        ProviderChoice::DeepSeek => lt!(
+        ProviderChoice::DeepSeek => combobee_workflow::LocalizedText::new(
             "Send, Check, and refresh use the remote DeepSeek API.",
-            "发送、检测和刷新会使用远程 DeepSeek API。"
+            "发送、检测和刷新会使用远程 DeepSeek API。",
         ),
-        ProviderChoice::Ollama => lt!(
+        ProviderChoice::Ollama => combobee_workflow::LocalizedText::new(
             "Send, Check, and refresh use Ollama; OLLAMA_BASE_URL may point off-machine.",
-            "发送、检测和刷新会使用 Ollama；OLLAMA_BASE_URL 可能指向远程机器。"
+            "发送、检测和刷新会使用 Ollama；OLLAMA_BASE_URL 可能指向远程机器。",
         ),
     }
 }
@@ -465,9 +490,12 @@ fn connection_warning(choice: ProviderChoice) -> combobee_workflow::LocalizedTex
 fn transcript(ui: &mut Ui, conversation: &Conversation) {
     if conversation.truncated {
         ui.label(
-            RichText::new(tr!("Earlier turns were trimmed.", "较早的对话已被裁剪。"))
-                .small()
-                .color(theme::TEXT_FAINT),
+            RichText::new(localized!(
+                "Earlier turns were trimmed.",
+                "较早的对话已被裁剪。"
+            ))
+            .small()
+            .color(theme::TEXT_FAINT),
         );
     }
     for turn in &conversation.turns {
@@ -493,10 +521,12 @@ fn transcript_turn(ui: &mut Ui, turn: &TurnRecord) {
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(match turn.state {
-                    TurnState::Thinking => tr!("Thinking", "思考中"),
-                    TurnState::Streaming => tr!("Writing", "生成中"),
-                    TurnState::AwaitingHost => tr!("Waiting for the workspace", "等待工作区"),
-                    TurnState::Repairing => tr!("Adjusting the proposal", "调整方案中"),
+                    TurnState::Thinking => localized!("Thinking", "思考中"),
+                    TurnState::Streaming => localized!("Writing", "生成中"),
+                    TurnState::AwaitingHost => {
+                        localized!("Waiting for the workspace", "等待工作区")
+                    }
+                    TurnState::Repairing => localized!("Adjusting the proposal", "调整方案中"),
                     TurnState::Finished => "",
                 })
                 .small()
@@ -536,7 +566,7 @@ fn transcript_message(ui: &mut Ui, message: &TranscriptMessage) {
         }
         if !message.reasoning.is_empty() {
             egui::CollapsingHeader::new(
-                RichText::new(tr!("Reasoning", "思维过程"))
+                RichText::new(localized!("Reasoning", "思维过程"))
                     .small()
                     .color(theme::TEXT_DIM),
             )
@@ -559,19 +589,28 @@ fn transcript_action(ui: &mut Ui, action: &ActionCard) {
     // The stable English state strings come from the agent's transcript; the interface text is
     // selected here, beside the color each state is shown in.
     let (color, state) = match action.state.as_str() {
-        "proposed" => (theme::WARNING, tr!("proposed", "已提出").into()),
-        "published" => (theme::WARNING, tr!("published", "已发布").into()),
-        "accepted" => (theme::WARNING, tr!("accepted", "已接收").into()),
-        "awaiting_approval" => (theme::WARNING, tr!("awaiting_approval", "等待批准").into()),
-        "running" => (theme::WARNING, tr!("running", "运行中").into()),
-        "cancel_requested" => (theme::WARNING, tr!("cancel_requested", "已请求取消").into()),
-        "completed" => (theme::OK, tr!("completed", "已完成").into()),
-        "succeeded" => (theme::OK, tr!("succeeded", "成功").into()),
-        "failed" => (theme::ERROR, tr!("failed", "失败").into()),
-        "rejected" => (theme::ERROR, tr!("rejected", "已拒绝").into()),
-        "cancelled" => (theme::ERROR, tr!("cancelled", "已取消").into()),
-        "timed_out" => (theme::ERROR, tr!("timed_out", "已超时").into()),
-        "indeterminate" => (theme::WARNING, tr!("indeterminate", "结果待定").into()),
+        "proposed" => (theme::WARNING, localized!("proposed", "已提出").into()),
+        "published" => (theme::WARNING, localized!("published", "已发布").into()),
+        "accepted" => (theme::WARNING, localized!("accepted", "已接收").into()),
+        "awaiting_approval" => (
+            theme::WARNING,
+            localized!("awaiting_approval", "等待批准").into(),
+        ),
+        "running" => (theme::WARNING, localized!("running", "运行中").into()),
+        "cancel_requested" => (
+            theme::WARNING,
+            localized!("cancel_requested", "已请求取消").into(),
+        ),
+        "completed" => (theme::OK, localized!("completed", "已完成").into()),
+        "succeeded" => (theme::OK, localized!("succeeded", "成功").into()),
+        "failed" => (theme::ERROR, localized!("failed", "失败").into()),
+        "rejected" => (theme::ERROR, localized!("rejected", "已拒绝").into()),
+        "cancelled" => (theme::ERROR, localized!("cancelled", "已取消").into()),
+        "timed_out" => (theme::ERROR, localized!("timed_out", "已超时").into()),
+        "indeterminate" => (
+            theme::WARNING,
+            localized!("indeterminate", "结果待定").into(),
+        ),
         other => (theme::WARNING, other.to_owned()),
     };
     Frame::NONE
@@ -590,7 +629,7 @@ fn transcript_action(ui: &mut Ui, action: &ActionCard) {
                 ui.label(RichText::new(state).small().color(color));
             });
             egui::CollapsingHeader::new(
-                RichText::new(tr!("Details", "详情"))
+                RichText::new(localized!("Details", "详情"))
                     .small()
                     .color(theme::TEXT_DIM),
             )

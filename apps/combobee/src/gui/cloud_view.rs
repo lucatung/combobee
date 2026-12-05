@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use combobee_utils::i18n::{tr, trf};
+use combobee_utils::i18n::{LocalizedDynamicText, localized};
 use combobee_vision::point_cloud::PointCloud;
 use combobee_workflow::NodeId;
 use egui::{Color32, Grid, PointerButton, Pos2, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
@@ -317,29 +317,34 @@ impl CloudViewer {
         }
 
         ui.horizontal(|ui| {
-            let mut summary = trf!("{0} points", "{0} 个点", &[&cloud.len().to_string()]);
+            let mut summary = LocalizedDynamicText::new(
+                format!("{} points", cloud.len()),
+                format!("{} 个点", cloud.len()),
+            )
+            .render()
+            .to_owned();
             if cloud.normals.is_some() {
-                summary.push_str(tr!(" · normals", " · 法线"));
+                summary.push_str(localized!(" · normals", " · 法线"));
             }
             ui.label(RichText::new(summary).color(theme::TEXT_DIM));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(tr!("Fit", "适应视图")).clicked() {
+                if ui.button(localized!("Fit", "适应视图")).clicked() {
                     self.fit(cloud);
                 }
             });
         });
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr!("Color", "颜色")).color(theme::TEXT_DIM));
+            ui.label(RichText::new(localized!("Color", "颜色")).color(theme::TEXT_DIM));
             let mut color_modes = vec![(CloudColorMode::HeightZ, "Z")];
             if cloud.colors.is_some() {
                 color_modes.push((CloudColorMode::Rgb, "RGB"));
             }
             if cloud.normals.is_some() {
-                color_modes.push((CloudColorMode::Normals, tr!("Norm", "法线")));
+                color_modes.push((CloudColorMode::Normals, localized!("Norm", "法线")));
             }
             if cloud.intensities.is_some() {
-                color_modes.push((CloudColorMode::Intensity, tr!("Int", "强度")));
+                color_modes.push((CloudColorMode::Intensity, localized!("Int", "强度")));
             }
             widgets::segmented(
                 ui,
@@ -351,11 +356,11 @@ impl CloudViewer {
         if cloud.normals.is_some() {
             ui.checkbox(
                 &mut self.show_normal_vectors,
-                tr!("Show normal vectors", "显示法线"),
+                localized!("Show normal vectors", "显示法线"),
             );
         }
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr!("Point size", "点大小")).color(theme::TEXT_DIM));
+            ui.label(RichText::new(localized!("Point size", "点大小")).color(theme::TEXT_DIM));
             ui.add(egui::Slider::new(&mut self.point_size, 1.5..=8.0).suffix(" px"));
         });
 
@@ -428,7 +433,7 @@ impl CloudViewer {
         }
 
         ui.label(
-            RichText::new(tr!(
+            RichText::new(localized!(
                 "Left-drag orbit · Right-drag pan · Scroll zoom · Double-click fit",
                 "左键拖动旋转 · 右键拖动平移 · 滚轮缩放 · 双击适配"
             ))
@@ -438,16 +443,16 @@ impl CloudViewer {
 
         if let Some(bounds) = cloud.bounds() {
             ui.add_space(6.0);
-            widgets::section_title(ui, tr!("Bounds", "边界"));
+            widgets::section_title(ui, localized!("Bounds", "边界"));
             Grid::new("cloud-bounds")
                 .num_columns(4)
                 .spacing([14.0, 4.0])
                 .show(ui, |ui| {
                     for h in [
-                        tr!("Axis", "轴"),
-                        tr!("Min", "最小"),
-                        tr!("Max", "最大"),
-                        tr!("Span", "跨度"),
+                        localized!("Axis", "轴"),
+                        localized!("Min", "最小"),
+                        localized!("Max", "最大"),
+                        localized!("Span", "跨度"),
                     ] {
                         ui.label(RichText::new(h).small().color(theme::TEXT_FAINT));
                     }

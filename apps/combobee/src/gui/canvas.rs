@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use combobee_utils::i18n::{localized, tr, trf};
+use combobee_utils::i18n::{LocalizedDynamicText, localized};
 use combobee_workflow::{
     Connection, Node, NodeId, NodeReport, NodeStatus, ParamValue, Params, Report, Workbench,
     Workflow, WorkflowError,
@@ -222,7 +222,7 @@ impl Canvas {
             painter.text(
                 outer.center(),
                 egui::Align2::CENTER_CENTER,
-                tr!(
+                localized!(
                     "Drag an operator or image file here to add a node",
                     "将算子或图像文件拖到这里以添加节点"
                 ),
@@ -466,7 +466,7 @@ impl Canvas {
             actions.pressed = Some((id, Press::Click { additive: false }));
         }
         body.context_menu(|ui| {
-            if ui.button(tr!("Duplicate", "创建副本")).clicked() {
+            if ui.button(localized!("Duplicate", "创建副本")).clicked() {
                 let [x, y] = node.position();
                 let at = pos2(
                     x + NODE_WIDTH / 2.0 + GRID_SPACING,
@@ -475,22 +475,25 @@ impl Canvas {
                 actions.templates.push((NodeTemplate::from(node), at));
                 ui.close();
             }
-            if ui.button(tr!("Disconnect inputs", "断开输入")).clicked() {
+            if ui
+                .button(localized!("Disconnect inputs", "断开输入"))
+                .clicked()
+            {
                 actions
                     .disconnects
                     .extend((0..node.inputs().len()).map(|port| (id, port)));
                 ui.close();
             }
             let enabled_label = if node.is_enabled() {
-                tr!("Disable", "禁用")
+                localized!("Disable", "禁用")
             } else {
-                tr!("Enable", "启用")
+                localized!("Enable", "启用")
             };
             if ui.button(enabled_label).clicked() {
                 actions.enabled.push((id, !node.is_enabled()));
                 ui.close();
             }
-            if ui.button(tr!("Delete", "删除")).clicked() {
+            if ui.button(localized!("Delete", "删除")).clicked() {
                 actions.deletes.push(id);
                 ui.close();
             }
@@ -553,7 +556,7 @@ impl Canvas {
         painter.text(
             pos2(origin.x + 16.0, origin.y + HEADER_HEIGHT / 2.0),
             egui::Align2::LEFT_CENTER,
-            localized(node.operator().title),
+            (node.operator().title).render(),
             egui::FontId::proportional(14.5),
             if node.is_enabled() {
                 theme::TEXT
@@ -582,7 +585,7 @@ impl Canvas {
         let width = ui.available_width();
         if !node.is_enabled() {
             ui.label(
-                RichText::new(tr!("Disabled", "已禁用"))
+                RichText::new(localized!("Disabled", "已禁用"))
                     .small()
                     .color(theme::TEXT_FAINT),
             );
@@ -618,7 +621,7 @@ impl Canvas {
                 }
                 (NodeStatus::Skipped, _) => {
                     ui.label(
-                        RichText::new(tr!("Skipped", "已跳过"))
+                        RichText::new(localized!("Skipped", "已跳过"))
                             .small()
                             .color(theme::TEXT_FAINT),
                     );
@@ -626,7 +629,7 @@ impl Canvas {
                 (NodeStatus::Ended, _) => {
                     message_box(
                         ui,
-                        tr!("The source has no more frames.", "源已没有更多帧。"),
+                        localized!("The source has no more frames.", "源已没有更多帧。"),
                         theme::WARNING,
                         theme::WARNING_WASH,
                     );
@@ -644,7 +647,7 @@ impl Canvas {
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
-                    tr!("No output yet", "暂无输出"),
+                    localized!("No output yet", "暂无输出"),
                     egui::FontId::proportional(12.0),
                     theme::TEXT_FAINT,
                 );
@@ -684,7 +687,7 @@ impl Canvas {
                         definition.name,
                         kind,
                         &initial,
-                        localized(definition.label),
+                        (definition.label).render(),
                     );
                 }
             }
@@ -728,11 +731,22 @@ impl Canvas {
             response.hovered(),
             candidate,
         );
-        response.on_hover_text(trf!(
-            "Input: {0} ({1})",
-            "输入：{0} ({1})",
-            &[localized(port_def.label), localized(port_def.kind.title()),],
-        ));
+        response.on_hover_text(
+            LocalizedDynamicText::new(
+                format!(
+                    "Input: {} ({})",
+                    port_def.label.english,
+                    port_def.kind.title().english
+                ),
+                format!(
+                    "输入：{} ({})",
+                    port_def.label.chinese,
+                    port_def.kind.title().chinese
+                ),
+            )
+            .render()
+            .to_owned(),
+        );
     }
 
     fn output_port(&mut self, ui: &mut Ui, node: &Node, port: usize, actions: &mut Actions) {
@@ -755,11 +769,22 @@ impl Canvas {
             response.hovered(),
             false,
         );
-        response.on_hover_text(trf!(
-            "Output: {0} ({1})",
-            "输出：{0} ({1})",
-            &[localized(port_def.label), localized(port_def.kind.title()),],
-        ));
+        response.on_hover_text(
+            LocalizedDynamicText::new(
+                format!(
+                    "Output: {} ({})",
+                    port_def.label.english,
+                    port_def.kind.title().english
+                ),
+                format!(
+                    "输出：{} ({})",
+                    port_def.label.chinese,
+                    port_def.kind.title().chinese
+                ),
+            )
+            .render()
+            .to_owned(),
+        );
     }
 
     fn wire_shapes(&self, workflow: &Workflow) -> Vec<Shape> {
@@ -903,7 +928,7 @@ impl Canvas {
             painter.text(
                 outer.center(),
                 egui::Align2::CENTER_CENTER,
-                tr!("Drop to add an image source", "松开以添加图像源"),
+                localized!("Drop to add an image source", "松开以添加图像源"),
                 egui::FontId::proportional(18.0),
                 theme::ACCENT,
             );
@@ -1211,18 +1236,23 @@ fn output_summary(report: &NodeReport) -> String {
     if let Some(first) = report.outputs.first() {
         parts.push(first.summary());
         if report.outputs.len() > 1 {
-            parts.push(trf!(
-                "+{0} more",
-                "另有 {0} 个",
-                &[&(report.outputs.len() - 1).to_string()],
-            ));
+            let count = report.outputs.len() - 1;
+            parts.push(
+                LocalizedDynamicText::new(format!("+{count} more"), format!("另有 {count} 个"))
+                    .render()
+                    .to_owned(),
+            );
         }
     } else if report.status == NodeStatus::Done {
-        parts.push(tr!("Done", "完成").into());
+        parts.push(localized!("Done", "完成").into());
     }
     parts.push(format_duration(report.duration));
     if let Some(frame) = report.frame {
-        parts.push(trf!("frame {0}", "帧 {0}", &[&frame.to_string()]));
+        parts.push(
+            LocalizedDynamicText::new(format!("frame {frame}"), format!("帧 {frame}"))
+                .render()
+                .to_owned(),
+        );
     }
     parts.join(" · ")
 }

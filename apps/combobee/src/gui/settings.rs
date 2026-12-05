@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use combobee::agent::host::ProviderChoice;
 use combobee::config::{AppConfig, ModelSettings, ProviderSection};
-use combobee_utils::i18n::{localized, lt, tr};
+use combobee_utils::i18n::localized;
 use egui::{Context, Frame, Id, Layout, RichText, ScrollArea, Ui};
 
 use super::theme;
@@ -293,10 +293,10 @@ impl Settings {
             .show(ctx, |ui| {
                 ui.set_min_width(680.0);
                 ui.set_max_width(720.0);
-                ui.heading(tr!("Settings", "设置"));
+                ui.heading(localized!("Settings", "设置"));
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        RichText::new(tr!("Configuration file", "配置文件"))
+                        RichText::new(localized!("Configuration file", "配置文件"))
                             .small()
                             .color(theme::TEXT_DIM),
                     );
@@ -304,7 +304,7 @@ impl Settings {
                         .path
                         .as_ref()
                         .map(|path| path.display().to_string())
-                        .unwrap_or_else(|| tr!("Unavailable", "不可用").to_owned());
+                        .unwrap_or_else(|| localized!("Unavailable", "不可用").to_owned());
                     ui.add(
                         egui::Label::new(
                             RichText::new(path).small().monospace().color(theme::TEXT),
@@ -318,10 +318,10 @@ impl Settings {
                     ui.available_width(),
                     &mut self.page,
                     &[
-                        (Page::Application, tr!("Application", "应用")),
-                        (Page::Agent, tr!("Agent", "智能体")),
-                        (Page::Providers, tr!("Providers", "提供商")),
-                        (Page::Models, tr!("Models", "模型")),
+                        (Page::Application, localized!("Application", "应用")),
+                        (Page::Agent, localized!("Agent", "智能体")),
+                        (Page::Providers, localized!("Providers", "提供商")),
+                        (Page::Models, localized!("Models", "模型")),
                     ],
                 );
                 ui.add_space(12.0);
@@ -342,8 +342,8 @@ impl Settings {
 
                 ui.add_space(12.0);
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    let save = ui.button(tr!("Save settings", "保存设置"));
-                    let cancel = ui.button(tr!("Cancel", "取消"));
+                    let save = ui.button(localized!("Save settings", "保存设置"));
+                    let cancel = ui.button(localized!("Cancel", "取消"));
                     if save.clicked() {
                         Action::Save
                     } else if cancel.clicked() {
@@ -389,7 +389,7 @@ impl Settings {
                     .num_columns(2)
                     .spacing([16.0, 8.0])
                     .show(ui, |ui| {
-                        ui.label(tr!("Default provider", "默认提供商"));
+                        ui.label(localized!("Default provider", "默认提供商"));
                         egui::ComboBox::from_id_salt("settings-default-provider")
                             .selected_text(draft.default_provider.to_string())
                             .show_ui(ui, |ui| {
@@ -403,7 +403,7 @@ impl Settings {
                             });
                         ui.end_row();
 
-                        ui.label(tr!("Language", "语言"));
+                        ui.label(localized!("Language", "语言"));
                         egui::ComboBox::from_id_salt("settings-language")
                             .selected_text(draft.language.name())
                             .show_ui(ui, |ui| {
@@ -425,45 +425,45 @@ impl Settings {
                 settings_grid(ui, "agent-settings", |ui| {
                     text_setting(
                         ui,
-                        lt!("Maximum model calls", "最大模型调用次数"),
+                        localized!("Maximum model calls", "最大模型调用次数"),
                         &mut draft.max_model_calls,
                     );
                     text_setting(
                         ui,
-                        lt!("Maximum repairs", "最大修复次数"),
+                        localized!("Maximum repairs", "最大修复次数"),
                         &mut draft.max_repairs,
                     );
                     text_setting(
                         ui,
-                        lt!("Request timeout (seconds)", "请求超时（秒）"),
+                        localized!("Request timeout (seconds)", "请求超时（秒）"),
                         &mut draft.request_timeout_secs,
                     );
                     text_setting(
                         ui,
-                        lt!("Turn timeout (seconds)", "单轮超时（秒）"),
+                        localized!("Turn timeout (seconds)", "单轮超时（秒）"),
                         &mut draft.turn_timeout_secs,
                     );
                     text_setting(
                         ui,
-                        lt!("Host request timeout (seconds)", "主机请求超时（秒）"),
+                        localized!("Host request timeout (seconds)", "主机请求超时（秒）"),
                         &mut draft.host_request_timeout_secs,
                     );
                     text_setting(
                         ui,
-                        lt!("Compaction threshold (%)", "压缩阈值（%）"),
+                        localized!("Compaction threshold (%)", "压缩阈值（%）"),
                         &mut draft.compaction_threshold_percent,
                     );
                     text_setting(
                         ui,
-                        lt!("Reserved output tokens", "保留输出令牌数"),
+                        localized!("Reserved output tokens", "保留输出令牌数"),
                         &mut draft.reserved_output_tokens,
                     );
                     text_setting(
                         ui,
-                        lt!("Provider retries", "提供商重试次数"),
+                        localized!("Provider retries", "提供商重试次数"),
                         &mut draft.max_provider_retries,
                     );
-                    ui.label(tr!("Session instructions", "会话指令"));
+                    ui.label(localized!("Session instructions", "会话指令"));
                     ui.add(
                         egui::TextEdit::multiline(&mut draft.session_instructions)
                             .desired_rows(4)
@@ -472,7 +472,7 @@ impl Settings {
                     ui.end_row();
                 });
                 ui.label(
-                    RichText::new(tr!(
+                    RichText::new(localized!(
                         "Leave a numeric field blank to use the built-in default.",
                         "将数值字段留空可使用内置默认值。"
                     ))
@@ -496,43 +496,47 @@ impl Settings {
                 let provider = draft.provider;
                 let draft = draft.provider_mut();
                 settings_grid(ui, ("provider-settings", provider), |ui| {
-                    text_setting(ui, lt!("Base URL", "基础 URL"), &mut draft.base_url);
+                    text_setting(ui, localized!("Base URL", "基础 URL"), &mut draft.base_url);
                     if provider != ProviderChoice::Ollama {
                         text_setting(
                             ui,
-                            lt!("API key environment variable", "API 密钥环境变量"),
+                            localized!("API key environment variable", "API 密钥环境变量"),
                             &mut draft.api_key_env,
                         );
                     }
                     text_setting(
                         ui,
-                        lt!("Provider timeout (seconds)", "提供商超时（秒）"),
+                        localized!("Provider timeout (seconds)", "提供商超时（秒）"),
                         &mut draft.timeout_secs,
                     );
                     text_setting(
                         ui,
-                        lt!("Maximum response bytes", "最大响应字节数"),
+                        localized!("Maximum response bytes", "最大响应字节数"),
                         &mut draft.max_response_bytes,
                     );
                     text_setting(
                         ui,
-                        lt!("Default model", "默认模型"),
+                        localized!("Default model", "默认模型"),
                         &mut draft.default_model,
                     );
                     text_setting(
                         ui,
-                        lt!("Context window", "上下文窗口"),
+                        localized!("Context window", "上下文窗口"),
                         &mut draft.context_window,
                     );
                     text_setting(
                         ui,
-                        lt!("Maximum output tokens", "最大输出令牌数"),
+                        localized!("Maximum output tokens", "最大输出令牌数"),
                         &mut draft.max_output_tokens,
                     );
-                    text_setting(ui, lt!("Temperature", "温度"), &mut draft.temperature);
+                    text_setting(
+                        ui,
+                        localized!("Temperature", "温度"),
+                        &mut draft.temperature,
+                    );
                 });
                 ui.label(
-                    RichText::new(tr!(
+                    RichText::new(localized!(
                         "Blank optional fields use the provider's built-in default.",
                         "可选字段留空时使用提供商的内置默认值。"
                     ))
@@ -549,26 +553,26 @@ impl Settings {
                             .inner_margin(12.0)
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
-                                    ui.label(tr!("Pattern", "匹配模式"));
+                                    ui.label(localized!("Pattern", "匹配模式"));
                                     ui.text_edit_singleline(&mut model.pattern);
-                                    if ui.button(tr!("Remove", "移除")).clicked() {
+                                    if ui.button(localized!("Remove", "移除")).clicked() {
                                         remove = Some(index);
                                     }
                                 });
                                 settings_grid(ui, "model-settings", |ui| {
                                     text_setting(
                                         ui,
-                                        lt!("Context window", "上下文窗口"),
+                                        localized!("Context window", "上下文窗口"),
                                         &mut model.context_window,
                                     );
                                     text_setting(
                                         ui,
-                                        lt!("Maximum output tokens", "最大输出令牌数"),
+                                        localized!("Maximum output tokens", "最大输出令牌数"),
                                         &mut model.max_output_tokens,
                                     );
                                     text_setting(
                                         ui,
-                                        lt!("Temperature", "温度"),
+                                        localized!("Temperature", "温度"),
                                         &mut model.temperature,
                                     );
                                 });
@@ -580,7 +584,7 @@ impl Settings {
                     draft.models.remove(index);
                 }
                 if ui
-                    .button(tr!("Add model override", "添加模型覆盖"))
+                    .button(localized!("Add model override", "添加模型覆盖"))
                     .clicked()
                 {
                     draft.models.push(ModelDraft {
@@ -607,8 +611,8 @@ fn settings_grid(
         .show(ui, contents);
 }
 
-fn text_setting(ui: &mut Ui, label: combobee_workflow::LocalizedText, value: &mut String) {
-    ui.label(localized(label));
+fn text_setting(ui: &mut Ui, label: &str, value: &mut String) {
+    ui.label(label);
     ui.text_edit_singleline(value);
     ui.end_row();
 }

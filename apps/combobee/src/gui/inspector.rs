@@ -6,7 +6,7 @@
 //! Images are converted to display pixels here, on the UI thread, only for the selected node and
 //! only when its report changes, so a large image cannot make the interface sluggish.
 
-use combobee_utils::i18n::{localized, tr, trf};
+use combobee_utils::i18n::{LocalizedDynamicText, localized};
 use combobee_vision::image::Image;
 use combobee_vision::preview::{self, DisplayRange};
 use combobee_workflow::{
@@ -106,9 +106,9 @@ impl Inspector {
     fn overview(&self, ui: &mut Ui, bench: &Workbench) {
         ui.add_space(24.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new(tr!("Nothing selected", "未选中节点")).heading());
+            ui.label(RichText::new(localized!("Nothing selected", "未选中节点")).heading());
             ui.label(
-                RichText::new(tr!(
+                RichText::new(localized!(
                     "Select a node to see its output and parameters.",
                     "选择一个节点以查看其输出和参数。"
                 ))
@@ -116,26 +116,37 @@ impl Inspector {
             );
         });
         ui.add_space(16.0);
-        widgets::section_title(ui, tr!("Workflow", "工作流"));
+        widgets::section_title(ui, localized!("Workflow", "工作流"));
         let workflow = bench.workflow();
-        ui.label(trf!(
-            "{0} nodes · {1} connections",
-            "{0} 个节点 · {1} 条连线",
-            &[
-                &workflow.len().to_string(),
-                &workflow.edges().count().to_string(),
-            ],
-        ));
+        ui.label(
+            LocalizedDynamicText::new(
+                format!(
+                    "{} nodes · {} connections",
+                    workflow.len(),
+                    workflow.edges().count()
+                ),
+                format!(
+                    "{} 个节点 · {} 条连线",
+                    workflow.len(),
+                    workflow.edges().count()
+                ),
+            )
+            .render()
+            .to_owned(),
+        );
         if let Some(report) = bench.report() {
             let elapsed = format_duration(report.elapsed);
             let evaluations = report.sequence.to_string();
             let plural = if report.sequence == 1 { "" } else { "s" };
             ui.label(
-                RichText::new(trf!(
-                    "Last run {0} · {1} evaluation{2}",
-                    "上次运行 {0} · 求值 {1} 次",
-                    &[&elapsed, &evaluations, plural],
-                ))
+                RichText::new(
+                    LocalizedDynamicText::new(
+                        format!("Last run {elapsed} · {evaluations} evaluation{plural}"),
+                        format!("上次运行 {elapsed} · 求值 {evaluations} 次"),
+                    )
+                    .render()
+                    .to_owned(),
+                )
                 .color(theme::TEXT_DIM),
             );
         }
@@ -160,12 +171,12 @@ impl Inspector {
                 .map(|node| (report.sequence, node.clone()))
         });
         ui.add_space(4.0);
-        ui.label(RichText::new(localized(operator.title)).heading());
-        ui.label(RichText::new(localized(operator.description)).color(theme::TEXT_DIM));
+        ui.label(RichText::new((operator.title).render()).heading());
+        ui.label(RichText::new((operator.description).render()).color(theme::TEXT_DIM));
         ui.add_space(8.0);
 
         if !operator.params.is_empty() {
-            widgets::section_title(ui, tr!("Parameters", "参数"));
+            widgets::section_title(ui, localized!("Parameters", "参数"));
             for definition in operator.params {
                 let Some(value) = params.get(definition.name) else {
                     continue;
@@ -192,17 +203,17 @@ impl Inspector {
                         definition.name,
                         kind,
                         &initial,
-                        localized(definition.label),
+                        (definition.label).render(),
                     );
                 }
             }
             ui.add_space(8.0);
         }
 
-        widgets::section_title(ui, tr!("Output", "输出"));
+        widgets::section_title(ui, localized!("Output", "输出"));
         let Some((sequence, report)) = report else {
             ui.label(
-                RichText::new(tr!(
+                RichText::new(localized!(
                     "Run the workflow to see this node's output.",
                     "运行工作流以查看此节点的输出。"
                 ))
@@ -224,7 +235,7 @@ impl Inspector {
         }
         if report.outputs.is_empty() {
             ui.label(
-                RichText::new(tr!(
+                RichText::new(localized!(
                     "This operator is a sink and produces no output payload.",
                     "此算子是输出端，不产生输出数据。"
                 ))
@@ -241,7 +252,7 @@ impl Inspector {
                 for (index, port_def) in operator.outputs.iter().enumerate() {
                     let selected = self.selected_output == index;
                     if ui
-                        .selectable_label(selected, localized(port_def.label))
+                        .selectable_label(selected, (port_def.label).render())
                         .clicked()
                     {
                         self.selected_output = index;
@@ -308,18 +319,28 @@ impl Inspector {
             NodeStatus::Done => {
                 let duration = format_duration(report.duration);
                 let frame = report.frame.map_or(String::new(), |frame| {
-                    trf!(" · frame {0}", " · 第 {0} 帧", &[&frame.to_string()])
+                    LocalizedDynamicText::new(
+                        format!(" · frame {frame}"),
+                        format!(" · 第 {frame} 帧"),
+                    )
+                    .render()
+                    .to_owned()
                 });
                 (
-                    trf!("Done in {0}{1}", "完成，耗时 {0}{1}", &[&duration, &frame]),
+                    LocalizedDynamicText::new(
+                        format!("Done in {duration}{frame}"),
+                        format!("完成，耗时 {duration}{frame}"),
+                    )
+                    .render()
+                    .to_owned(),
                     theme::OK,
                 )
             }
             NodeStatus::Failed(message) => (message.clone(), theme::ERROR),
             NodeStatus::Blocked(message) => (message.clone(), theme::WARNING),
-            NodeStatus::Skipped => (tr!("Skipped", "已跳过").into(), theme::TEXT_DIM),
+            NodeStatus::Skipped => (localized!("Skipped", "已跳过").into(), theme::TEXT_DIM),
             NodeStatus::Ended => (
-                tr!("The source has no more frames.", "源已没有更多帧。").into(),
+                localized!("The source has no more frames.", "源已没有更多帧。").into(),
                 theme::WARNING,
             ),
         };
@@ -373,17 +394,22 @@ impl Inspector {
             let channel_plural = if image.channels() == 1 { "" } else { "s" };
             let sample = sample_label(image.sample_type());
             ui.label(
-                RichText::new(trf!(
-                    "{0}×{1} · {2} channel{3} · {4}",
-                    "{0}×{1} · {2} 通道 · {4}",
-                    &[
-                        &image.width().to_string(),
-                        &image.height().to_string(),
-                        &channels,
-                        channel_plural,
-                        &sample,
-                    ],
-                ))
+                RichText::new(
+                    LocalizedDynamicText::new(
+                        format!(
+                            "{}×{} · {channels} channel{channel_plural} · {sample}",
+                            image.width(),
+                            image.height()
+                        ),
+                        format!(
+                            "{}×{} · {channels} 通道 · {sample}",
+                            image.width(),
+                            image.height()
+                        ),
+                    )
+                    .render()
+                    .to_owned(),
+                )
                 .color(theme::TEXT_DIM),
             );
         });
@@ -391,20 +417,20 @@ impl Inspector {
             ui.horizontal(|ui| {
                 ui.checkbox(
                     &mut self.show_annotations,
-                    tr!("Show annotations", "显示标注"),
+                    localized!("Show annotations", "显示标注"),
                 );
             });
         }
         ui.horizontal(|ui| {
-            ui.label(RichText::new(tr!("Range", "范围")).color(theme::TEXT_DIM))
-                .on_hover_text(tr!("Full maps the whole range of the sample type; Auto stretches the values present in the image.", "“完整”映射采样类型的整个取值范围；“自动”拉伸图像中实际出现的值。"));
+            ui.label(RichText::new(localized!("Range", "范围")).color(theme::TEXT_DIM))
+                .on_hover_text(localized!("Full maps the whole range of the sample type; Auto stretches the values present in the image.", "“完整”映射采样类型的整个取值范围；“自动”拉伸图像中实际出现的值。"));
             widgets::segmented(
                 ui,
                 132.0,
                 &mut self.range,
                 &[
-                    (DisplayRange::Full, tr!("Full", "完整")),
-                    (DisplayRange::Auto, tr!("Auto", "自动")),
+                    (DisplayRange::Full, localized!("Full", "完整")),
+                    (DisplayRange::Auto, localized!("Auto", "自动")),
                 ],
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -413,7 +439,7 @@ impl Inspector {
                     self.zoom = 1.0;
                     self.pan = Vec2::ZERO;
                 }
-                if ui.button(tr!("Fit", "适应视图")).clicked() {
+                if ui.button(localized!("Fit", "适应视图")).clicked() {
                     self.fit = true;
                 }
             });
@@ -526,11 +552,15 @@ impl Inspector {
         ui.label(
             RichText::new(match readout {
                 Some((x, y)) => pixel_text(image, x, y),
-                None => trf!(
-                    "{0}% · scroll to zoom, drag to pan",
-                    "{0}% · 滚轮缩放，拖拽平移",
-                    &[&format!("{:.0}", self.zoom * 100.0)],
-                ),
+                None => {
+                    let zoom = format!("{:.0}", self.zoom * 100.0);
+                    LocalizedDynamicText::new(
+                        format!("{zoom}% · scroll to zoom, drag to pan"),
+                        format!("{zoom}% · 滚轮缩放，拖拽平移"),
+                    )
+                    .render()
+                    .to_owned()
+                }
             })
             .monospace()
             .small()
@@ -538,7 +568,7 @@ impl Inspector {
         );
         if roi.is_some() {
             ui.label(
-                RichText::new(tr!(
+                RichText::new(localized!(
                     "Drag on the input image to set the ROI. Right-drag to pan.",
                     "在输入图像上拖拽以设置 ROI；右键拖拽可平移。"
                 ))
@@ -720,7 +750,7 @@ impl Default for Inspector {
 
 fn metrics_view(ui: &mut Ui, metrics: &Metrics) {
     if metrics.is_empty() {
-        ui.label(RichText::new(tr!("No metrics.", "无指标。")).color(theme::TEXT_DIM));
+        ui.label(RichText::new(localized!("No metrics.", "无指标。")).color(theme::TEXT_DIM));
         return;
     }
     ui.add_space(4.0);
@@ -743,11 +773,14 @@ fn table_view(ui: &mut Ui, table: &Table) {
     let row_plural = if table.rows().len() == 1 { "" } else { "s" };
     let column_plural = if table.columns().len() == 1 { "" } else { "s" };
     ui.label(
-        RichText::new(trf!(
-            "{0} row{2} · {1} column{3}",
-            "{0} 行 · {1} 列",
-            &[&rows, &columns, row_plural, column_plural],
-        ))
+        RichText::new(
+            LocalizedDynamicText::new(
+                format!("{rows} row{row_plural} · {columns} column{column_plural}"),
+                format!("{rows} 行 · {columns} 列"),
+            )
+            .render()
+            .to_owned(),
+        )
         .color(theme::TEXT_DIM),
     );
     if table.columns().is_empty() {
@@ -774,11 +807,14 @@ fn table_view(ui: &mut Ui, table: &Table) {
     });
     if table.rows().len() > 200 {
         ui.label(
-            RichText::new(trf!(
-                "Showing first 200 of {0} rows.",
-                "仅显示前 200 行，共 {0} 行。",
-                &[&table.rows().len().to_string()],
-            ))
+            RichText::new(
+                LocalizedDynamicText::new(
+                    format!("Showing first 200 of {} rows.", table.rows().len()),
+                    format!("仅显示前 200 行，共 {} 行。", table.rows().len()),
+                )
+                .render()
+                .to_owned(),
+            )
             .small()
             .color(theme::TEXT_FAINT),
         );
