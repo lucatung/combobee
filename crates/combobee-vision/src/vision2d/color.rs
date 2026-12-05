@@ -9,12 +9,11 @@ use std::fmt;
 use crate::image::{Image, SampleType, Samples};
 
 /// Method for converting RGB to grayscale.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GrayscaleStandard {
-    /// ITU-R BT.709 (`0.2126 R + 0.7152 G + 0.0722 B`).
-    #[default]
+    /// ITU-R BT.709.
     Bt709,
-    /// ITU-R BT.601 (`0.299 R + 0.587 G + 0.114 B`).
+    /// ITU-R BT.601.
     Bt601,
     /// Arithmetic mean of the RGB channels.
     Average,
@@ -307,10 +306,6 @@ pub fn hist_equalize(image: &Image) -> Image {
 }
 
 /// Applies Contrast Limited Adaptive Histogram Equalization (CLAHE) per channel.
-///
-/// Splits the image into `grid_x × grid_y` tiles, computes a clipped 256-bin histogram CDF per
-/// tile (redistributing excess counts evenly), and bilinearly interpolates each pixel's mapped
-/// value from its four nearest tile centers.
 ///
 /// # Errors
 ///
