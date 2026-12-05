@@ -8,10 +8,9 @@ use std::collections::BTreeMap;
 use crate::image::Image;
 
 /// Pixel neighborhood connectivity for connected-component analysis.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Connectivity {
     Four,
-    #[default]
     Eight,
 }
 
@@ -20,8 +19,7 @@ pub enum Connectivity {
 pub struct Blob {
     pub label: u32,
     pub area: u32,
-    /// Approximate boundary perimeter in pixels (count of foreground pixels with a 4-neighbor in
-    /// the background or on the image border).
+    /// Approximate perimeter in pixels, from boundary pixels (4-neighborhood).
     pub perimeter: f64,
     pub centroid_x: f64,
     pub centroid_y: f64,
@@ -31,9 +29,9 @@ pub struct Blob {
     pub bbox_height: u32,
     /// Principal axis orientation in degrees `[-90, 90]`.
     pub orientation_deg: f64,
-    /// Equivalent ellipse major axis length (`4 * sqrt(lambda_max)`).
+    /// Equivalent-ellipse major axis length in pixels.
     pub major_axis: f64,
-    /// Equivalent ellipse minor axis length (`4 * sqrt(lambda_min)`).
+    /// Equivalent-ellipse minor axis length in pixels.
     pub minor_axis: f64,
     /// `4 * pi * area / perimeter^2`, clamped to `[0, 1]`.
     pub circularity: f64,
@@ -48,7 +46,7 @@ pub struct Contour {
     pub points: Vec<[f64; 2]>,
 }
 
-/// Labels connected foreground regions using two-pass Union-Find with path compression.
+/// Labels connected foreground regions using two-pass Union-Find.
 ///
 /// Returns `(label_image, component_count)` where `label_image` is a single-channel `u32` image
 /// (`0` = background, `1..=component_count` = foreground components).
@@ -293,7 +291,6 @@ fn approx_closed_dp(points: &[[f64; 2]], epsilon: f64) -> Vec<[f64; 2]> {
     first_half
 }
 
-/// Simplifies a polyline using the Ramer-Douglas-Peucker algorithm.
 pub fn approx_poly_dp(points: &[[f64; 2]], epsilon: f64) -> Vec<[f64; 2]> {
     if points.len() <= 2 || epsilon <= 0.0 {
         return points.to_vec();
@@ -340,7 +337,7 @@ fn moore_trace(
     ];
     let mut points = vec![[start.0 as f64, start.1 as f64]];
     let mut cur = start;
-    // Start came from scanning left-to-right, top-to-bottom, so West (dir 0) is guaranteed outside.
+    // Start was found by a raster scan, so West (dir 0) is outside.
     const INITIAL_ENTER_DIR: usize = 0;
     let mut enter_dir = INITIAL_ENTER_DIR;
     let mut first_step: Option<((usize, usize), usize)> = None;
