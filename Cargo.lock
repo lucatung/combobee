@@ -566,7 +566,6 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "image",
- "memmap2",
  "nucleo-matcher",
  "rfd",
  "serde",

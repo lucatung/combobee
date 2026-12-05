@@ -1,8 +1,8 @@
 //! System fonts for egui, which is built without its bundled fonts.
 //!
 //! The first installed candidate is the primary font; any character it lacks is taken from the
-//! first later candidate that has it. Fonts are memory-mapped only when first needed. Set
-//! `COMBOBEE_FONT` to put a font file first.
+//! first later candidate that has it. Fonts are loaded only when first needed. Set `COMBOBEE_FONT`
+//! to put a font file first.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -36,15 +36,7 @@ impl SystemFonts {
             .unwrap_or_else(|error| error.into_inner());
         loaded
             .entry(path.to_path_buf())
-            .or_insert_with(|| {
-                let file = std::fs::File::open(path).ok()?;
-                // SAFETY: system fonts are replaced rather than edited in place, so a mapped
-                // file does not shrink underneath us.
-                match unsafe { memmap2::Mmap::map(&file) } {
-                    Ok(map) => Some(Arc::new(FontData::from_blob(Arc::new(map), 0))),
-                    Err(_) => Some(Arc::new(FontData::from_owned(std::fs::read(path).ok()?))),
-                }
-            })
+            .or_insert_with(|| Some(Arc::new(FontData::from_owned(std::fs::read(path).ok()?))))
             .clone()
     }
 
@@ -187,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_is_mapped_once_and_shared() {
+    fn a_file_is_loaded_once_and_shared() {
         let directory = temp_directory("shared");
         let path = directory.join("only.ttf");
         let contents = b"not parsed until egui draws with it".to_vec();
