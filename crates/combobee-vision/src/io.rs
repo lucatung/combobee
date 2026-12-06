@@ -1,4 +1,4 @@
-//! Image files on disk: decoding and encoding PNG and JPEG.
+//! Image files on disk: decoding and encoding supported image formats.
 //!
 //! [`open`] decodes a file into an [`Image`] and [`save`] writes one back, so this module is the
 //! crate's only contact with the `image` dependency. Both touch the disk and may block, so call
@@ -7,7 +7,7 @@
 //! A decoded image keeps the file's sample depth and channel layout: 8-bit files become `u8`
 //! images, 16-bit files `u16`, and float files `f32`, with one channel for grayscale, two for
 //! grayscale with alpha, three for RGB, and four for RGBA; other layouts are decoded as 8-bit RGBA.
-//! [`save`] selects PNG or JPEG from the extension, and JPEG converts every image to 8-bit RGB.
+//! [`save`] selects an enabled format from the extension, and JPEG converts every image to 8-bit RGB.
 
 use std::error::Error;
 use std::fmt;
@@ -68,25 +68,23 @@ pub fn save_png(image: &Image, path: impl AsRef<Path>) -> Result<(), FileError> 
         .map_err(|error| FileError(format!("{}: {error}", path.display())))
 }
 
-/// Writes `image` as PNG or JPEG according to the extension of `path`.
+/// Writes `image` according to the extension of `path`.
 ///
 /// PNG keeps all supported channel layouts and depths. JPEG writes lossily as 8-bit RGB, as
-/// required by the format. Fails for missing or unsupported extensions and when the file cannot be
-/// written.
+/// required by the format. Other formats use the enabled `image` crate encoder. Fails for missing
+/// or unsupported extensions and when the file cannot be written.
 pub fn save(image: &Image, path: impl AsRef<Path>) -> Result<(), FileError> {
     let path = path.as_ref();
-    let format = match path.extension().and_then(|ext| ext.to_str()) {
-        Some(ext) if ext.eq_ignore_ascii_case("png") => ImageFormat::Png,
-        Some(ext) if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") => {
-            ImageFormat::Jpeg
-        }
-        _ => {
-            return Err(FileError(format!(
-                "{}: output extension must be .png, .jpg, or .jpeg",
+    let format = path
+        .extension()
+        .and_then(ImageFormat::from_extension)
+        .filter(|format| format.writing_enabled())
+        .ok_or_else(|| {
+            FileError(format!(
+                "{}: output extension is missing or unsupported",
                 path.display()
-            )));
-        }
-    };
+            ))
+        })?;
     let encoded = if format == ImageFormat::Jpeg {
         DynamicImage::ImageRgb8(encode(image).into_rgb8())
     } else {
@@ -202,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn save_selects_png_or_jpeg_from_the_extension() {
+    fn save_selects_an_enabled_format_from_the_extension() {
         let dir = TempDir::new("save-formats");
         let image = Image::new(2, 1, 3, vec![0u8, 0, 0, 255, 255, 255]).unwrap();
 
@@ -214,7 +212,10 @@ mod tests {
         let jpeg = open(dir.path("image.jpeg")).unwrap();
         assert_eq!((jpeg.width(), jpeg.height(), jpeg.channels()), (2, 1, 3));
 
-        let error = save(&image, dir.path("image.bmp")).unwrap_err();
-        assert!(error.to_string().contains(".png, .jpg, or .jpeg"));
+        save(&image, dir.path("image.bmp")).unwrap();
+        assert_eq!(open(dir.path("image.bmp")).unwrap().width(), 2);
+
+        let error = save(&image, dir.path("image.txt")).unwrap_err();
+        assert!(error.to_string().contains("unsupported"));
     }
 }

@@ -9,8 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use super::{Frame, ImageSource, SourceError};
-
-const EXTENSIONS: [&str; 3] = ["png", "jpg", "jpeg"];
+use image::ImageFormat;
 
 /// A source that reads one image file, or every image file in a folder, in name order.
 #[derive(Clone, Debug)]
@@ -24,9 +23,10 @@ pub struct FileSource {
 impl FileSource {
     /// Opens an image file, or a folder holding image files.
     ///
-    /// A folder contributes its `.png`, `.jpg`, and `.jpeg` files, compared without regard to
-    /// case and sorted by file name; subfolders are not searched. By default the source starts
-    /// over after the last file, so it never ends; see [`looping`](Self::looping).
+    /// A folder contributes files with extensions recognized by the enabled `image` formats,
+    /// compared without regard to case and sorted by file name; subfolders are not searched.
+    /// By default the source starts over after the last file, so it never ends; see
+    /// [`looping`](Self::looping).
     ///
     /// Fails with [`SourceError::Invalid`] when the path does not exist or a folder holds no
     /// image files. A single file is not decoded here, so a corrupt file is reported by the first
@@ -43,7 +43,7 @@ impl FileSource {
             paths.sort();
             if paths.is_empty() {
                 return Err(SourceError::Invalid(format!(
-                    "{} holds no PNG or JPEG files",
+                    "{} holds no supported image files",
                     path.display()
                 )));
             }
@@ -99,12 +99,8 @@ impl ImageSource for FileSource {
 
 fn has_image_extension(path: &Path) -> bool {
     path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| {
-            EXTENSIONS
-                .iter()
-                .any(|known| known.eq_ignore_ascii_case(extension))
-        })
+        .and_then(ImageFormat::from_extension)
+        .is_some_and(|format| format.reading_enabled())
 }
 
 #[cfg(test)]
@@ -163,14 +159,15 @@ mod tests {
         let dir = TempDir::new("folder");
         write_rgb(&dir.path("b.png"), 2, 2, 20);
         write_rgb(&dir.path("a.PNG"), 3, 3, 10);
+        write_rgb(&dir.path("c.bmp"), 4, 4, 30);
         std::fs::write(dir.path("notes.txt"), "not an image").unwrap();
         let mut source = FileSource::open(dir.folder()).unwrap();
 
-        let widths: Vec<u32> = (0..3)
+        let widths: Vec<u32> = (0..4)
             .map(|_| source.next_frame().unwrap().unwrap().image.width())
             .collect();
 
-        assert_eq!(widths, [3, 2, 3]);
+        assert_eq!(widths, [3, 2, 4, 3]);
     }
 
     #[test]
