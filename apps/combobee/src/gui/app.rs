@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
 use super::fonts;
@@ -26,6 +26,7 @@ const SMOKE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) enum UserEvent {
     Repaint,
+    RepaintAt(Instant),
 }
 
 struct WindowState {
@@ -42,6 +43,7 @@ pub(crate) struct App {
     workspace: Workspace,
     title: String,
     repaint_pending: Arc<AtomicBool>,
+    next_repaint: Option<Instant>,
     smoke: bool,
     smoke_start: Option<Instant>,
     smoke_frames: u32,
@@ -64,6 +66,7 @@ impl App {
             workspace,
             title: String::new(),
             repaint_pending,
+            next_repaint: None,
             smoke,
             smoke_start: None,
             smoke_frames: 0,
@@ -87,6 +90,7 @@ impl App {
     fn redraw(&mut self, event_loop: &ActiveEventLoop) {
         // A wake from here on schedules the next frame instead of merging into this one.
         self.repaint_pending.store(false, Ordering::Release);
+        self.next_repaint = None;
         let now = Instant::now();
         let Some(state) = self.window.as_mut() else {
             return;
@@ -193,8 +197,12 @@ impl ApplicationHandler<UserEvent> for App {
             fonts::install(&context);
             // egui may ask for a repaint from any thread, so it goes through the event loop.
             let proxy = self.proxy.clone();
-            context.set_request_repaint_callback(move |_| {
-                let _ = proxy.send_event(UserEvent::Repaint);
+            context.set_request_repaint_callback(move |info| {
+                if info.delay.is_zero() {
+                    let _ = proxy.send_event(UserEvent::Repaint);
+                } else if let Some(when) = Instant::now().checked_add(info.delay) {
+                    let _ = proxy.send_event(UserEvent::RepaintAt(when));
+                }
             });
             let input = egui_winit::State::new(
                 context.clone(),
@@ -222,11 +230,25 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
-            // Every event ends in a redraw, which is also where host work is applied.
-            UserEvent::Repaint => {}
-        }
-        if let Some(state) = &self.window {
-            state.window.request_redraw();
+            UserEvent::Repaint => {
+                self.next_repaint = None;
+                if let Some(state) = &self.window {
+                    state.window.request_redraw();
+                }
+            }
+            UserEvent::RepaintAt(when) => {
+                if when <= Instant::now() {
+                    self.next_repaint = None;
+                    if let Some(state) = &self.window {
+                        state.window.request_redraw();
+                    }
+                } else {
+                    self.next_repaint = Some(match self.next_repaint {
+                        Some(existing) => existing.min(when),
+                        None => when,
+                    });
+                }
+            }
         }
     }
 
@@ -236,6 +258,12 @@ impl ApplicationHandler<UserEvent> for App {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        // Handle RedrawRequested before egui-winit, which returns `repaint: true` for it and would
+        // otherwise schedule an unconditional redraw every frame.
+        if matches!(event, WindowEvent::RedrawRequested) {
+            self.redraw(event_loop);
+            return;
+        }
         let Some(state) = &mut self.window else {
             return;
         };
@@ -256,8 +284,23 @@ impl ApplicationHandler<UserEvent> for App {
                 state.renderer.resize(size.width, size.height);
                 state.window.request_redraw();
             }
-            WindowEvent::RedrawRequested => self.redraw(event_loop),
             _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(when) = self.next_repaint else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        };
+        if Instant::now() >= when {
+            self.next_repaint = None;
+            if let Some(state) = &self.window {
+                state.window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::Wait);
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(when));
         }
     }
 

@@ -1,13 +1,16 @@
 //! The operator palette: every operator in the catalogue as a card that can be dragged onto the
 //! canvas or clicked to add at the center of the view.
 
+use std::sync::Arc;
+
 use combobee_utils::i18n::localized;
 use combobee_workflow::Category;
 use combobee_workflow::data::PortDef;
 use combobee_workflow::operator::{Operator, operators};
+use egui::text::{LayoutJob, TextWrapping};
 use egui::{
-    Align, Align2, Button, FontId, Id, LayerId, Order, Popup, RichText, ScrollArea, Sense,
-    TextEdit, Ui, pos2, vec2,
+    Align, Align2, Button, FontId, Galley, Id, LayerId, Order, Popup, RichText, ScrollArea, Sense,
+    TextEdit, TextFormat, Ui, pos2, vec2,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -69,11 +72,10 @@ impl Palette {
             .show(ui, |ui| {
                 if self.search.trim().is_empty() {
                     for category in Category::ALL {
-                        let matching: Vec<&Operator> = operators()
+                        if !operators()
                             .iter()
-                            .filter(|operator| operator.category == category)
-                            .collect();
-                        if matching.is_empty() {
+                            .any(|operator| operator.category == category)
+                        {
                             continue;
                         }
                         ui.add_space(8.0);
@@ -117,7 +119,10 @@ impl Palette {
                             jump_to = None;
                         }
                         ui.add_space(2.0);
-                        for operator in matching {
+                        for operator in operators()
+                            .iter()
+                            .filter(|operator| operator.category == category)
+                        {
                             if card(ui, operator) {
                                 clicked = Some(operator.id);
                             }
@@ -202,7 +207,11 @@ fn matching_operators(
 /// [`OperatorDrag`]; hovering it shows the full description and port types.
 fn card(ui: &mut Ui, operator: &Operator) -> bool {
     let size = vec2(ui.available_width(), 58.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let (id, rect) = ui.allocate_space(size);
+    if !ui.is_rect_visible(rect) && !ui.ctx().is_being_dragged(id) {
+        return false;
+    }
+    let response = ui.interact(rect, id, Sense::click_and_drag());
     response.dnd_set_drag_payload(OperatorDrag(operator.id));
     let painter = ui.painter();
     painter.rect_filled(
@@ -221,20 +230,16 @@ fn card(ui: &mut Ui, operator: &Operator) -> bool {
         FontId::proportional(14.0),
         theme::TEXT,
     );
-    let summary_font = FontId::proportional(12.0);
-    let summary = fit_to_width(
+    let summary = layout_summary(
         painter,
         (operator.description).render(),
-        &summary_font,
-        rect.width() - 48.0,
+        (rect.width() - 48.0).max(0.0),
     );
-    painter.text(
-        rect.min + vec2(16.0, 38.0),
-        egui::Align2::LEFT_CENTER,
-        summary,
-        summary_font,
-        theme::TEXT_DIM,
+    let summary_pos = pos2(
+        rect.min.x + 16.0,
+        rect.min.y + 38.0 - summary.size().y / 2.0,
     );
+    painter.galley(summary_pos, summary, theme::TEXT_DIM);
     if response.hovered() {
         widgets::paint_icon(
             painter,
@@ -310,30 +315,14 @@ fn port_side_summary(ports: &[PortDef], empty: &str, populated: &str) -> String 
     format!("{populated} {types}")
 }
 
-/// Shortens `text` with a trailing ellipsis so it fits `max_width` when painted with `font`.
-fn fit_to_width(painter: &egui::Painter, text: &str, font: &FontId, max_width: f32) -> String {
-    let width = |text: &str| {
-        painter
-            .layout_no_wrap(text.to_owned(), font.clone(), theme::MEASUREMENT_TEXT)
-            .size()
-            .x
-    };
-    if width(text) <= max_width {
-        return text.to_owned();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let (mut fits, mut over) = (0, chars.len());
-    while fits < over {
-        let mid = (fits + over).div_ceil(2);
-        let candidate = format!("{}…", chars[..mid].iter().collect::<String>());
-        if width(&candidate) <= max_width {
-            fits = mid;
-        } else {
-            over = mid - 1;
-        }
-    }
-    let kept: String = chars[..fits].iter().collect();
-    format!("{}…", kept.trim_end())
+/// Lays out a single-line card summary truncated with an ellipsis to fit `max_width`.
+fn layout_summary(painter: &egui::Painter, text: &str, max_width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::single_section(
+        text.to_owned(),
+        TextFormat::simple(FontId::proportional(12.0), theme::TEXT_DIM),
+    );
+    job.wrap = TextWrapping::truncate_at_width(max_width);
+    painter.layout_job(job)
 }
 
 #[cfg(test)]
@@ -376,7 +365,6 @@ mod tests {
     fn a_card_summary_is_ellipsized_to_fit() {
         let context = egui::Context::default();
         theme::apply(&context);
-        let font = FontId::proportional(12.0);
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -386,18 +374,14 @@ mod tests {
         };
         let mut output = context.run_ui(input, |ui| {
             let short = "Minimum blob area in pixels.";
-            assert_eq!(fit_to_width(ui.painter(), short, &font, 300.0), short);
+            let short_galley = layout_summary(ui.painter(), short, 300.0);
+            assert!(!short_galley.elided);
+            assert_eq!(short_galley.text(), short);
 
             let long = "Quantized gradient shape-based template matching over an angle range.";
-            let fitted = fit_to_width(ui.painter(), long, &font, 120.0);
-            assert!(fitted.ends_with('…'));
-            assert!(fitted.len() < long.len() + '…'.len_utf8());
-            let width = ui
-                .painter()
-                .layout_no_wrap(fitted, font.clone(), theme::MEASUREMENT_TEXT)
-                .size()
-                .x;
-            assert!(width <= 120.0);
+            let long_galley = layout_summary(ui.painter(), long, 120.0);
+            assert!(long_galley.elided);
+            assert!(long_galley.size().x <= 120.0);
         });
         output.textures_delta.clear();
     }

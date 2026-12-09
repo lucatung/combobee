@@ -190,7 +190,7 @@ impl Workspace {
             if since.elapsed() > NOTICE_LIFETIME {
                 self.notice = None;
             } else {
-                ctx.request_repaint_after(NOTICE_LIFETIME);
+                ctx.request_repaint_after(NOTICE_LIFETIME.saturating_sub(since.elapsed()));
             }
         }
 
