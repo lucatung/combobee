@@ -21,7 +21,7 @@
 Build and run the application with:
 
 ```sh
-cargo run --release -p combobee
+cargo run --release -p combob
 ```
 
 ### Create Your First Workflow

@@ -663,16 +663,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "combobee"
+name = "combob"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
  "clap",
- "combobee-agent",
- "combobee-comm",
- "combobee-utils",
- "combobee-vision",
- "combobee-workflow",
+ "combob-agent",
+ "combob-comm",
+ "combob-utils",
+ "combob-vision",
+ "combob-workflow",
  "egui",
  "egui-wgpu",
  "egui-winit",
@@ -690,7 +690,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "combobee-agent"
+name = "combob-agent"
 version = "0.1.0"
 dependencies = [
  "jsonschema",
@@ -704,7 +704,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "combobee-comm"
+name = "combob-comm"
 version = "0.1.0"
 dependencies = [
  "serial2",
@@ -712,11 +712,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "combobee-utils"
+name = "combob-utils"
 version = "0.1.0"
 
 [[package]]
-name = "combobee-vision"
+name = "combob-vision"
 version = "0.1.0"
 dependencies = [
  "image",
@@ -726,12 +726,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "combobee-workflow"
+name = "combob-workflow"
 version = "0.1.0"
 dependencies = [
- "combobee-comm",
- "combobee-utils",
- "combobee-vision",
+ "combob-comm",
+ "combob-utils",
+ "combob-vision",
  "serde",
  "serde_json",
 ]

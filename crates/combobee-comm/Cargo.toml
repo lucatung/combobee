@@ -1,8 +1,0 @@
-[package]
-name = "combobee-comm"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-serial2 = "0.2"
-ureq = "3"
