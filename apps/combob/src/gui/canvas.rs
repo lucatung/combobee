@@ -1259,7 +1259,7 @@ fn output_summary(report: &NodeReport) -> String {
 
 /// The short lowercase name of a sample type, such as `u8` or `f32`.
 pub fn sample_label(sample_type: combob_vision::image::SampleType) -> String {
-    format!("{sample_type:?}").to_lowercase()
+    sample_type.to_string()
 }
 
 /// A duration as milliseconds, or seconds from one second up.

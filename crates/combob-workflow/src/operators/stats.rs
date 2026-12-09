@@ -223,7 +223,7 @@ fn run_stats_image(_: &Params, inputs: &[&Payload]) -> Result<Vec<Payload>, Stri
     metrics.insert("channels", MetricValue::Int(image.channels() as i64));
     metrics.insert(
         "sample_type",
-        MetricValue::Text(format!("{:?}", image.sample_type()).to_lowercase()),
+        MetricValue::Text(image.sample_type().to_string()),
     );
     let stats = preview::statistics(image);
     let planes = image.channel_planes();

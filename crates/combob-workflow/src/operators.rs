@@ -134,16 +134,7 @@ pub(super) fn required_metric_f64(metrics: &Metrics, key: &str) -> Result<f64, S
 }
 
 pub(super) fn parse_sample_type(name: &str) -> SampleType {
-    match name {
-        "u8" => SampleType::U8,
-        "u16" => SampleType::U16,
-        "u32" => SampleType::U32,
-        "i8" => SampleType::I8,
-        "i16" => SampleType::I16,
-        "i32" => SampleType::I32,
-        "f32" => SampleType::F32,
-        _ => SampleType::F64,
-    }
+    SampleType::from_name(name).unwrap_or(SampleType::F64)
 }
 
 #[cfg(test)]

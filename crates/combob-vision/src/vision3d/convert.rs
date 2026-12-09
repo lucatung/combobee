@@ -263,7 +263,7 @@ mod tests {
         let cloud = heightmap_to_cloud(&img, 1.0, 1.0, 1.0, 0.0, -10.0, 10.0).unwrap();
         assert_eq!(cloud.len(), 4);
         let back = cloud_to_heightmap(&cloud, 2, 2, ProjectionMode::Mean).unwrap();
-        assert_eq!(back.samples().as_f32().unwrap(), &[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(back.as_slice::<f32>().unwrap(), &[1.0, 2.0, 3.0, 4.0]);
     }
 
     #[test]

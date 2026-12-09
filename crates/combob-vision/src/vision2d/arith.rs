@@ -6,7 +6,8 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::image::{Image, Samples};
+use crate::dispatch_image;
+use crate::image::{Image, ImageBuf, Sample};
 
 /// A per-sample binary operation between two images.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,24 +56,16 @@ impl Error for ArithError {}
 /// Fails with [`ArithError::ShapeMismatch`] when dimensions or channel counts differ.
 pub fn binary(a: &Image, b: &Image, op: BinaryOp) -> Result<Image, ArithError> {
     check_shape(a, b)?;
-    let va = a.samples().to_f64_vec();
-    let vb = b.samples().to_f64_vec();
-    let out: Vec<f64> = va
-        .iter()
-        .zip(&vb)
-        .map(|(&x, &y)| match op {
-            BinaryOp::Add => x + y,
-            BinaryOp::Sub => x - y,
-            BinaryOp::AbsDiff => (x - y).abs(),
-            BinaryOp::Mul => x * y,
-            BinaryOp::BitAnd => ((x.round() as i64) & (y.round() as i64)) as f64,
-            BinaryOp::BitOr => ((x.round() as i64) | (y.round() as i64)) as f64,
-            BinaryOp::BitXor => ((x.round() as i64) ^ (y.round() as i64)) as f64,
-        })
-        .collect();
-    let samples = Samples::from_f64_vec(a.sample_type(), &out);
-    Ok(Image::new(a.width(), a.height(), a.channels(), samples)
-        .expect("dimensions match source image"))
+    let bits = |x: f64| x.round() as i64;
+    Ok(match op {
+        BinaryOp::Add => combine(a, b, |x, y| x + y),
+        BinaryOp::Sub => combine(a, b, |x, y| x - y),
+        BinaryOp::AbsDiff => combine(a, b, |x, y| (x - y).abs()),
+        BinaryOp::Mul => combine(a, b, |x, y| x * y),
+        BinaryOp::BitAnd => combine(a, b, |x, y| (bits(x) & bits(y)) as f64),
+        BinaryOp::BitOr => combine(a, b, |x, y| (bits(x) | bits(y)) as f64),
+        BinaryOp::BitXor => combine(a, b, |x, y| (bits(x) ^ bits(y)) as f64),
+    })
 }
 
 /// Linearly blends two images: `alpha * a + (1.0 - alpha) * b`.
@@ -87,17 +80,31 @@ pub fn blend(a: &Image, b: &Image, alpha: f64) -> Result<Image, ArithError> {
             "blend alpha must be between 0.0 and 1.0".into(),
         ));
     }
-    let va = a.samples().to_f64_vec();
-    let vb = b.samples().to_f64_vec();
     let beta = 1.0 - alpha;
-    let out: Vec<f64> = va
+    Ok(combine(a, b, |x, y| alpha * x + beta * y))
+}
+
+/// Applies `op` to each pair of samples in f64 and stores the result in `a`'s sample type.
+fn combine(a: &Image, b: &Image, op: impl Fn(f64, f64) -> f64) -> Image {
+    dispatch_image!(a, a: T => match b.as_slice::<T>() {
+        Some(b) => zip_samples(a, b, op),
+        None => zip_samples(a, b.to_buf::<f64>().as_slice(), op),
+    })
+}
+
+fn zip_samples<T: Sample, U: Sample>(
+    a: &ImageBuf<T>,
+    b: &[U],
+    op: impl Fn(f64, f64) -> f64,
+) -> Image {
+    let samples = a
+        .as_slice()
         .iter()
-        .zip(&vb)
-        .map(|(&x, &y)| alpha * x + beta * y)
+        .zip(b)
+        .map(|(x, y)| T::from_f64(op(x.to_f64(), y.to_f64())))
         .collect();
-    let samples = Samples::from_f64_vec(a.sample_type(), &out);
-    Ok(Image::new(a.width(), a.height(), a.channels(), samples)
-        .expect("dimensions match source image"))
+    Image::new(a.width(), a.height(), a.channels(), samples)
+        .expect("the output keeps the extents of a")
 }
 
 fn check_shape(a: &Image, b: &Image) -> Result<(), ArithError> {
@@ -119,9 +126,9 @@ mod tests {
         let a = Image::new(2, 1, 1, vec![200u8, 30]).unwrap();
         let b = Image::new(2, 1, 1, vec![100u8, 80]).unwrap();
         let added = binary(&a, &b, BinaryOp::Add).unwrap();
-        assert_eq!(added.samples().as_u8().unwrap(), &[255, 110]);
+        assert_eq!(added.as_slice::<u8>().unwrap(), &[255, 110]);
         let diff = binary(&a, &b, BinaryOp::AbsDiff).unwrap();
-        assert_eq!(diff.samples().as_u8().unwrap(), &[100, 50]);
+        assert_eq!(diff.as_slice::<u8>().unwrap(), &[100, 50]);
     }
 
     #[test]
@@ -129,6 +136,6 @@ mod tests {
         let a = Image::new(2, 1, 1, vec![0u8, 200]).unwrap();
         let b = Image::new(2, 1, 1, vec![100u8, 100]).unwrap();
         let mixed = blend(&a, &b, 0.25).unwrap();
-        assert_eq!(mixed.samples().as_u8().unwrap(), &[75, 125]);
+        assert_eq!(mixed.as_slice::<u8>().unwrap(), &[75, 125]);
     }
 }

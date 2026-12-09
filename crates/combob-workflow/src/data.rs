@@ -407,7 +407,7 @@ fn image_summary(image: &Image) -> String {
         image.width(),
         image.height(),
         image.channels(),
-        format!("{:?}", image.sample_type()).to_lowercase()
+        image.sample_type()
     )
 }
 

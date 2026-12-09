@@ -130,7 +130,7 @@ pub fn extract_blobs(
     }
     let w = mask.width() as usize;
     let h = mask.height() as usize;
-    let labels = label_img.samples().as_u32().expect("u32 label image");
+    let labels = label_img.as_slice::<u32>().expect("u32 label image");
 
     #[derive(Default)]
     struct Acc {
@@ -239,7 +239,7 @@ pub fn find_contours(mask: &Image, connectivity: Connectivity, epsilon: f64) -> 
     }
     let w = mask.width() as usize;
     let h = mask.height() as usize;
-    let labels = label_img.samples().as_u32().expect("u32 label image");
+    let labels = label_img.as_slice::<u32>().expect("u32 label image");
     let mut first_pixel: BTreeMap<u32, (usize, usize)> = BTreeMap::new();
     for y in 0..h {
         for x in 0..w {

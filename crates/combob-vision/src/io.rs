@@ -15,7 +15,7 @@ use std::path::Path;
 
 use image::{DynamicImage, ImageBuffer, ImageFormat, Pixel};
 
-use crate::image::{Image, Samples};
+use crate::image::Image;
 use crate::preview::{self, DisplayRange};
 
 /// Why an image file could not be read or written.
@@ -41,20 +41,20 @@ pub fn open(path: impl AsRef<Path>) -> Result<Image, FileError> {
     let failed = |error: &dyn fmt::Display| FileError(format!("{}: {error}", path.display()));
     let decoded = image::open(path).map_err(|error| failed(&error))?;
     let (width, height) = (decoded.width(), decoded.height());
-    let (channels, samples) = match decoded {
-        DynamicImage::ImageLuma8(buffer) => (1, Samples::U8(buffer.into_raw())),
-        DynamicImage::ImageLumaA8(buffer) => (2, Samples::U8(buffer.into_raw())),
-        DynamicImage::ImageRgb8(buffer) => (3, Samples::U8(buffer.into_raw())),
-        DynamicImage::ImageRgba8(buffer) => (4, Samples::U8(buffer.into_raw())),
-        DynamicImage::ImageLuma16(buffer) => (1, Samples::U16(buffer.into_raw())),
-        DynamicImage::ImageLumaA16(buffer) => (2, Samples::U16(buffer.into_raw())),
-        DynamicImage::ImageRgb16(buffer) => (3, Samples::U16(buffer.into_raw())),
-        DynamicImage::ImageRgba16(buffer) => (4, Samples::U16(buffer.into_raw())),
-        DynamicImage::ImageRgb32F(buffer) => (3, Samples::F32(buffer.into_raw())),
-        DynamicImage::ImageRgba32F(buffer) => (4, Samples::F32(buffer.into_raw())),
-        other => (4, Samples::U8(other.into_rgba8().into_raw())),
-    };
-    Image::new(width, height, channels, samples).map_err(|error| failed(&error))
+    match decoded {
+        DynamicImage::ImageLuma8(buffer) => Image::new(width, height, 1, buffer.into_raw()),
+        DynamicImage::ImageLumaA8(buffer) => Image::new(width, height, 2, buffer.into_raw()),
+        DynamicImage::ImageRgb8(buffer) => Image::new(width, height, 3, buffer.into_raw()),
+        DynamicImage::ImageRgba8(buffer) => Image::new(width, height, 4, buffer.into_raw()),
+        DynamicImage::ImageLuma16(buffer) => Image::new(width, height, 1, buffer.into_raw()),
+        DynamicImage::ImageLumaA16(buffer) => Image::new(width, height, 2, buffer.into_raw()),
+        DynamicImage::ImageRgb16(buffer) => Image::new(width, height, 3, buffer.into_raw()),
+        DynamicImage::ImageRgba16(buffer) => Image::new(width, height, 4, buffer.into_raw()),
+        DynamicImage::ImageRgb32F(buffer) => Image::new(width, height, 3, buffer.into_raw()),
+        DynamicImage::ImageRgba32F(buffer) => Image::new(width, height, 4, buffer.into_raw()),
+        other => Image::new(width, height, 4, other.into_rgba8().into_raw()),
+    }
+    .map_err(|error| failed(&error))
 }
 
 /// Writes `image` to `path` as a PNG, creating or replacing the file.
@@ -97,31 +97,15 @@ pub fn save(image: &Image, path: impl AsRef<Path>) -> Result<(), FileError> {
 
 fn encode(image: &Image) -> DynamicImage {
     let (width, height) = (image.width(), image.height());
-    match (image.samples(), image.channels()) {
-        (Samples::U8(samples), 1) => {
-            DynamicImage::ImageLuma8(buffer(width, height, samples.clone()))
-        }
-        (Samples::U8(samples), 2) => {
-            DynamicImage::ImageLumaA8(buffer(width, height, samples.clone()))
-        }
-        (Samples::U8(samples), 3) => {
-            DynamicImage::ImageRgb8(buffer(width, height, samples.clone()))
-        }
-        (Samples::U8(samples), 4) => {
-            DynamicImage::ImageRgba8(buffer(width, height, samples.clone()))
-        }
-        (Samples::U16(samples), 1) => {
-            DynamicImage::ImageLuma16(buffer(width, height, samples.clone()))
-        }
-        (Samples::U16(samples), 2) => {
-            DynamicImage::ImageLumaA16(buffer(width, height, samples.clone()))
-        }
-        (Samples::U16(samples), 3) => {
-            DynamicImage::ImageRgb16(buffer(width, height, samples.clone()))
-        }
-        (Samples::U16(samples), 4) => {
-            DynamicImage::ImageRgba16(buffer(width, height, samples.clone()))
-        }
+    match (image, image.channels()) {
+        (Image::U8(buf), 1) => DynamicImage::ImageLuma8(buffer(width, height, buf.as_slice())),
+        (Image::U8(buf), 2) => DynamicImage::ImageLumaA8(buffer(width, height, buf.as_slice())),
+        (Image::U8(buf), 3) => DynamicImage::ImageRgb8(buffer(width, height, buf.as_slice())),
+        (Image::U8(buf), 4) => DynamicImage::ImageRgba8(buffer(width, height, buf.as_slice())),
+        (Image::U16(buf), 1) => DynamicImage::ImageLuma16(buffer(width, height, buf.as_slice())),
+        (Image::U16(buf), 2) => DynamicImage::ImageLumaA16(buffer(width, height, buf.as_slice())),
+        (Image::U16(buf), 3) => DynamicImage::ImageRgb16(buffer(width, height, buf.as_slice())),
+        (Image::U16(buf), 4) => DynamicImage::ImageRgba16(buffer(width, height, buf.as_slice())),
         _ => DynamicImage::ImageRgba8(buffer(
             width,
             height,
@@ -133,9 +117,10 @@ fn encode(image: &Image) -> DynamicImage {
 fn buffer<P: Pixel>(
     width: u32,
     height: u32,
-    samples: Vec<P::Subpixel>,
+    samples: impl Into<Vec<P::Subpixel>>,
 ) -> ImageBuffer<P, Vec<P::Subpixel>> {
-    ImageBuffer::from_raw(width, height, samples).expect("an image keeps the extent of its samples")
+    ImageBuffer::from_raw(width, height, samples.into())
+        .expect("an image keeps the extent of its samples")
 }
 
 #[cfg(test)]

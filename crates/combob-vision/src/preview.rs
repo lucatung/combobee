@@ -8,24 +8,8 @@
 //!
 //! These helpers only read samples, so they cost nothing for a host that never displays an image.
 
-use crate::image::{Image, SampleType, Samples};
-
-/// Applies `$body` to the typed slice inside `$samples`, binding it as `$values`. Every sample
-/// type converts losslessly to `f64` with `f64::from`, so one body serves all eight.
-macro_rules! dispatch {
-    ($samples:expr, $values:ident => $body:expr) => {
-        match $samples {
-            Samples::U8($values) => $body,
-            Samples::U16($values) => $body,
-            Samples::U32($values) => $body,
-            Samples::I8($values) => $body,
-            Samples::I16($values) => $body,
-            Samples::I32($values) => $body,
-            Samples::F32($values) => $body,
-            Samples::F64($values) => $body,
-        }
-    };
-}
+use crate::dispatch_image;
+use crate::image::{Image, Sample};
 
 /// How sample values map to display levels. See the [module documentation](self).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -66,31 +50,30 @@ pub struct Histogram {
 
 /// Converts `image` to display pixels at full resolution.
 pub fn to_rgba(image: &Image, range: DisplayRange) -> Rgba {
+    let full = image.sample_type().nominal_range();
     let (low, high) = match range {
-        DisplayRange::Full => full_range(image.sample_type()),
+        DisplayRange::Full => full,
         DisplayRange::Auto => {
-            let (low, high) = data_range(image.samples());
-            if high > low {
-                (low, high)
-            } else {
-                full_range(image.sample_type())
-            }
+            let (low, high) = dispatch_image!(image, buf => {
+                buf.as_slice().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+                    let value = value.to_f64();
+                    (low.min(value), high.max(value))
+                })
+            });
+            if high > low { (low, high) } else { full }
         }
     };
     let scale = 255.0 / (high - low);
     let channels = image.channels() as usize;
     let pixels = image.width() as usize * image.height() as usize;
     let mut out = vec![255u8; pixels * 4];
-    let level = |value: f64| ((value - low) * scale).round().clamp(0.0, 255.0) as u8;
-    dispatch!(image.samples(), values => {
-        for (pixel, out) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-            let base = pixel * channels;
-            let first = level(widen(values[base]));
+    let level = |value: f64| u8::from_f64((value - low) * scale);
+    dispatch_image!(image, buf => {
+        let source = buf.as_slice().chunks_exact(channels);
+        for (pixel, out) in source.zip(out.as_chunks_mut::<4>().0) {
+            let first = level(pixel[0].to_f64());
             let (g, b) = if channels >= 3 {
-                (
-                    level(widen(values[base + 1])),
-                    level(widen(values[base + 2])),
-                )
+                (level(pixel[1].to_f64()), level(pixel[2].to_f64()))
             } else {
                 (first, first)
             };
@@ -115,13 +98,10 @@ pub fn thumbnail(image: &Image, max_side: u32) -> Rgba {
     let scale = (f64::from(max_side) / f64::from(longest)).min(1.0);
     let width = ((f64::from(image.width()) * scale).round() as u32).max(1);
     let height = ((f64::from(image.height()) * scale).round() as u32).max(1);
-    let (low, high) = full_range(image.sample_type());
+    let (low, high) = image.sample_type().nominal_range();
     let factor = 255.0 / (high - low);
-    let level = |x: u32, y: u32, channel: u32| {
-        ((image.get(x, y, channel) - low) * factor)
-            .round()
-            .clamp(0.0, 255.0) as u8
-    };
+    let level =
+        |x: u32, y: u32, channel: u32| u8::from_f64((image.get(x, y, channel) - low) * factor);
     let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
     for ty in 0..height {
         let y = (u64::from(ty) * u64::from(image.height()) / u64::from(height)) as u32;
@@ -151,14 +131,15 @@ pub fn statistics(image: &Image) -> Vec<ChannelStats> {
     let mut squares = vec![0.0; channels];
     let mut minima = vec![f64::INFINITY; channels];
     let mut maxima = vec![f64::NEG_INFINITY; channels];
-    dispatch!(image.samples(), values => {
-        for (index, &value) in values.iter().enumerate() {
-            let value = widen(value);
-            let channel = index % channels;
-            sums[channel] += value;
-            squares[channel] += value * value;
-            minima[channel] = minima[channel].min(value);
-            maxima[channel] = maxima[channel].max(value);
+    dispatch_image!(image, buf => {
+        for pixel in buf.as_slice().chunks_exact(channels) {
+            for (channel, value) in pixel.iter().enumerate() {
+                let value = value.to_f64();
+                sums[channel] += value;
+                squares[channel] += value * value;
+                minima[channel] = minima[channel].min(value);
+                maxima[channel] = maxima[channel].max(value);
+            }
         }
     });
     (0..channels)
@@ -184,8 +165,8 @@ pub fn histogram(image: &Image, channel: u32, bins: usize) -> Histogram {
     let channels = image.channels() as usize;
     let channel = channel as usize;
     let mut counts = vec![0u32; bins];
-    dispatch!(image.samples(), values => {
-        let samples = || values.iter().skip(channel).step_by(channels).map(|&value| widen(value));
+    dispatch_image!(image, buf => {
+        let samples = || buf.as_slice()[channel..].iter().step_by(channels).map(|v| v.to_f64());
         let low = samples().fold(f64::INFINITY, f64::min);
         let high = samples().fold(f64::NEG_INFINITY, f64::max);
         let width = (high - low) / bins as f64;
@@ -198,33 +179,6 @@ pub fn histogram(image: &Image, channel: u32, bins: usize) -> Histogram {
             counts[bin] += 1;
         }
         Histogram { counts, range: (low, high) }
-    })
-}
-
-/// Converts a sample of any type to f64. A generic function, because the macro bodies instantiate
-/// it for f64 samples too, where a direct conversion would be a no-op.
-fn widen<T: Into<f64>>(value: T) -> f64 {
-    value.into()
-}
-
-fn full_range(sample_type: SampleType) -> (f64, f64) {
-    match sample_type {
-        SampleType::U8 => (0.0, f64::from(u8::MAX)),
-        SampleType::U16 => (0.0, f64::from(u16::MAX)),
-        SampleType::U32 => (0.0, f64::from(u32::MAX)),
-        SampleType::I8 => (f64::from(i8::MIN), f64::from(i8::MAX)),
-        SampleType::I16 => (f64::from(i16::MIN), f64::from(i16::MAX)),
-        SampleType::I32 => (f64::from(i32::MIN), f64::from(i32::MAX)),
-        SampleType::F32 | SampleType::F64 => (0.0, 1.0),
-    }
-}
-
-fn data_range(samples: &Samples) -> (f64, f64) {
-    dispatch!(samples, values => {
-        values.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), &value| {
-            let value = widen(value);
-            (low.min(value), high.max(value))
-        })
     })
 }
 

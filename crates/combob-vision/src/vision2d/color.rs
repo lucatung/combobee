@@ -1,12 +1,13 @@
 //! Color-space conversions, channel operations, and intensity adjustments over [`Image`].
 //!
 //! All functions are pure and operate on `f64` intermediates before converting back to the
-//! destination [`SampleType`].
+//! destination [`SampleType`](crate::image::SampleType).
 
 use std::error::Error;
 use std::fmt;
 
-use crate::image::{Image, SampleType, Samples};
+use crate::dispatch_image;
+use crate::image::{Image, Sample};
 
 /// Method for converting RGB to grayscale.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -67,16 +68,17 @@ pub fn grayscale(image: &Image, standard: GrayscaleStandard) -> Result<Image, Co
         GrayscaleStandard::Bt601 => (0.299, 0.587, 0.114),
         GrayscaleStandard::Average => (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0),
     };
-    let planes = image.channel_planes();
-    let gray: Vec<f64> = planes[0]
-        .iter()
-        .zip(&planes[1])
-        .zip(&planes[2])
-        .map(|((&r, &g), &b)| wr * r + wg * g + wb * b)
-        .collect();
-    let samples = Samples::from_f64_vec(image.sample_type(), &gray);
-    Ok(Image::new(image.width(), image.height(), 1, samples)
-        .expect("dimensions match source image"))
+    dispatch_image!(image, buf: T => {
+        let gray = buf
+            .as_slice()
+            .chunks_exact(buf.channels() as usize)
+            .map(|pixel| {
+                let [r, g, b] = [pixel[0], pixel[1], pixel[2]].map(T::to_f64);
+                T::from_f64(wr * r + wg * g + wb * b)
+            })
+            .collect();
+        Ok(Image::new(buf.width(), buf.height(), 1, gray).expect("dimensions match source image"))
+    })
 }
 
 /// Converts a 3- or 4-channel RGB image to a 3-channel `f32` HSV image.
@@ -95,7 +97,7 @@ pub fn rgb_to_hsv(image: &Image) -> Result<Image, ColorError> {
             actual: image.channels(),
         });
     }
-    let scale = 1.0 / sample_nominal_max(image.sample_type());
+    let scale = 1.0 / image.sample_type().nominal_range().1;
     let planes = image.channel_planes();
     let pixels = image.width() as usize * image.height() as usize;
     let mut out = vec![0.0f32; pixels * 3];
@@ -168,15 +170,16 @@ pub fn hsv_to_rgb(image: &Image) -> Result<Image, ColorError> {
 
 /// Splits an image into one single-channel image per channel, preserving sample type.
 pub fn split_channels(image: &Image) -> Vec<Image> {
-    image
-        .channel_planes()
-        .into_iter()
-        .map(|plane| {
-            let samples = Samples::from_f64_vec(image.sample_type(), &plane);
-            Image::new(image.width(), image.height(), 1, samples)
-                .expect("dimensions match source image")
-        })
-        .collect()
+    dispatch_image!(image, buf => {
+        let channels = buf.channels() as usize;
+        (0..channels)
+            .map(|channel| {
+                let plane = buf.as_slice()[channel..].iter().step_by(channels).copied().collect();
+                Image::new(buf.width(), buf.height(), 1, plane)
+                    .expect("dimensions match source image")
+            })
+            .collect()
+    })
 }
 
 /// Merges single- or multi-channel images of the same size and sample type into one image.
@@ -194,7 +197,6 @@ pub fn merge_channels(images: &[&Image]) -> Result<Image, ColorError> {
     let width = first.width();
     let height = first.height();
     let sample_type = first.sample_type();
-    let mut planes = Vec::new();
     for (index, img) in images.iter().enumerate() {
         if img.width() != width || img.height() != height {
             return Err(ColorError::IncompatibleMerge(format!(
@@ -209,19 +211,26 @@ pub fn merge_channels(images: &[&Image]) -> Result<Image, ColorError> {
                 img.sample_type()
             )));
         }
-        planes.extend(img.channel_planes());
     }
-    let channels = planes.len() as u32;
-    let pixels = width as usize * height as usize;
-    let mut interleaved = vec![0.0; pixels * planes.len()];
-    for (c, plane) in planes.iter().enumerate() {
-        for (p, &val) in plane.iter().enumerate() {
-            interleaved[p * planes.len() + c] = val;
+    let channels: u32 = images.iter().map(|image| image.channels()).sum();
+    dispatch_image!(*first, _first: T => {
+        let mut sources: Vec<_> = images
+            .iter()
+            .map(|image| {
+                let buf = image.as_buf::<T>().expect("sample types were checked");
+                buf.as_slice().chunks_exact(buf.channels() as usize)
+            })
+            .collect();
+        let pixels = width as usize * height as usize;
+        let mut samples = Vec::with_capacity(pixels * channels as usize);
+        for _ in 0..pixels {
+            for source in &mut sources {
+                samples.extend_from_slice(source.next().expect("sizes were checked"));
+            }
         }
-    }
-    let samples = Samples::from_f64_vec(sample_type, &interleaved);
-    Image::new(width, height, channels, samples)
-        .map_err(|error| ColorError::IncompatibleMerge(error.to_string()))
+        Image::new(width, height, channels, samples)
+            .map_err(|error| ColorError::IncompatibleMerge(error.to_string()))
+    })
 }
 
 /// Linearly rescales each channel's `[min, max]` range to `[out_min, out_max]`.
@@ -278,7 +287,7 @@ pub fn gamma(image: &Image, gamma_val: f64) -> Result<Image, ColorError> {
             "gamma must be finite and greater than 0".into(),
         ));
     }
-    let nominal = sample_nominal_max(image.sample_type());
+    let nominal = image.sample_type().nominal_range().1;
     let inv = 1.0 / nominal;
     let planes = image
         .channel_planes()
@@ -296,7 +305,7 @@ pub fn gamma(image: &Image, gamma_val: f64) -> Result<Image, ColorError> {
 
 /// Equalizes each channel's intensity histogram using a 256-bin CDF mapping.
 pub fn hist_equalize(image: &Image) -> Image {
-    let nominal = sample_nominal_max(image.sample_type());
+    let nominal = image.sample_type().nominal_range().1;
     let planes = image
         .channel_planes()
         .into_iter()
@@ -331,25 +340,13 @@ pub fn clahe(
     let height = image.height() as usize;
     let gx = (grid_x as usize).min(width);
     let gy = (grid_y as usize).min(height);
-    let nominal = sample_nominal_max(image.sample_type());
+    let nominal = image.sample_type().nominal_range().1;
     let planes = image
         .channel_planes()
         .into_iter()
         .map(|plane| clahe_plane(&plane, width, height, gx, gy, clip_limit, nominal))
         .collect();
     Ok(image.with_channel_planes(planes))
-}
-
-pub(crate) fn sample_nominal_max(sample_type: SampleType) -> f64 {
-    match sample_type {
-        SampleType::U8 => u8::MAX as f64,
-        SampleType::U16 => u16::MAX as f64,
-        SampleType::U32 => u32::MAX as f64,
-        SampleType::I8 => i8::MAX as f64,
-        SampleType::I16 => i16::MAX as f64,
-        SampleType::I32 => i32::MAX as f64,
-        SampleType::F32 | SampleType::F64 => 1.0,
-    }
 }
 
 fn value_to_bin(v: f64, nominal: f64) -> usize {
@@ -471,6 +468,7 @@ fn clahe_plane(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image::SampleType;
 
     #[test]
     fn grayscale_uses_standard_luminance_weights() {
@@ -555,7 +553,7 @@ mod tests {
         let img = Image::new(16, 16, 1, data).unwrap();
         let out = clahe(&img, 4, 4, 2.0).unwrap();
         assert_eq!((out.width(), out.height(), out.channels()), (16, 16, 1));
-        let samples = out.samples().as_u8().unwrap();
+        let samples = out.as_slice::<u8>().unwrap();
         let span = samples.iter().max().unwrap() - samples.iter().min().unwrap();
         assert!(span > 50, "expected enhanced contrast, got span {span}");
     }

@@ -7,8 +7,9 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::color::{GrayscaleStandard, grayscale, sample_nominal_max};
-use crate::image::{Image, Samples};
+use crate::color::{GrayscaleStandard, grayscale};
+use crate::dispatch_image;
+use crate::image::{Image, Sample};
 
 /// Why a threshold or masking operation could not run.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -197,18 +198,8 @@ pub fn adaptive(
 
 /// Inverts every sample relative to its sample type's nominal maximum (`max - x`).
 pub fn invert(image: &Image) -> Image {
-    let nominal = sample_nominal_max(image.sample_type());
-    let planes = image
-        .channel_planes()
-        .into_iter()
-        .map(|mut plane| {
-            for v in &mut plane {
-                *v = nominal - *v;
-            }
-            plane
-        })
-        .collect();
-    image.with_channel_planes(planes)
+    let nominal = image.sample_type().nominal_range().1;
+    dispatch_image!(image, buf: T => buf.map(|value| T::from_f64(nominal - value.to_f64())).into())
 }
 
 /// Keeps pixels of `image` where the first channel of `mask` is non-zero, and sets all other
@@ -224,22 +215,20 @@ pub fn apply_mask(image: &Image, mask: &Image) -> Result<Image, ThresholdError> 
             mask: (mask.width(), mask.height()),
         });
     }
-    let mask_plane = mask.channel_planes().into_iter().next().unwrap_or_default();
-    let channels = image.channels() as usize;
-    let mut values = image.samples().to_f64_vec();
-    for (p, &m) in mask_plane.iter().enumerate() {
-        if m == 0.0 {
-            let base = p * channels;
-            for c in 0..channels {
-                values[base + c] = 0.0;
+    let keep: Vec<bool> = dispatch_image!(mask, buf: T => {
+        let channels = buf.channels() as usize;
+        buf.as_slice().iter().step_by(channels).map(|&value| value != T::default()).collect()
+    });
+    let mut out = image.clone();
+    dispatch_image!(&mut out, buf => {
+        let channels = buf.channels() as usize;
+        for (pixel, &keep) in buf.as_mut_slice().chunks_exact_mut(channels).zip(&keep) {
+            if !keep {
+                pixel.fill(Default::default());
             }
         }
-    }
-    let samples = Samples::from_f64_vec(image.sample_type(), &values);
-    Ok(
-        Image::new(image.width(), image.height(), image.channels(), samples)
-            .expect("dimensions match source image"),
-    )
+    });
+    Ok(out)
 }
 
 fn to_gray_plane(image: &Image) -> Result<Vec<f64>, ThresholdError> {
@@ -261,7 +250,7 @@ mod tests {
         let img = Image::new(8, 8, 1, data).unwrap();
         let (mask, threshold) = otsu(&img, false).unwrap();
         assert!((20.0..220.0).contains(&threshold));
-        let bytes = mask.samples().as_u8().unwrap();
+        let bytes = mask.as_slice::<u8>().unwrap();
         assert!(bytes[..32].iter().all(|&b| b == 0));
         assert!(bytes[32..].iter().all(|&b| b == 255));
     }
@@ -286,6 +275,6 @@ mod tests {
         let img = Image::new(2, 1, 3, vec![10u8, 20, 30, 40, 50, 60]).unwrap();
         let mask = Image::new(2, 1, 1, vec![0u8, 255]).unwrap();
         let out = apply_mask(&img, &mask).unwrap();
-        assert_eq!(out.samples().as_u8().unwrap(), &[0, 0, 0, 40, 50, 60]);
+        assert_eq!(out.as_slice::<u8>().unwrap(), &[0, 0, 0, 40, 50, 60]);
     }
 }

@@ -392,8 +392,7 @@ mod tests {
         let img = Image::new(24, 24, 1, data).unwrap();
         let edges = canny(&img, 1.0, 50.0, 150.0).unwrap();
         let edge_count = edges
-            .samples()
-            .as_u8()
+            .as_slice::<u8>()
             .unwrap()
             .iter()
             .filter(|&&v| v == 255)

@@ -3,7 +3,8 @@
 use std::error::Error;
 use std::fmt;
 
-use crate::image::{Image, Samples};
+use crate::dispatch_image;
+use crate::image::Image;
 
 /// Resampling kernel used by geometric transforms.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -55,20 +56,10 @@ pub fn crop(
             image.height()
         )));
     }
-    let src_w = image.width() as usize;
-    let dst_w = width as usize;
-    let dst_h = height as usize;
-    let channels = image.channels() as usize;
-    let samples = crop_samples(
-        image.samples(),
-        src_w,
-        x as usize,
-        y as usize,
-        dst_w,
-        dst_h,
-        channels,
-    );
-    Ok(Image::new(width, height, image.channels(), samples).expect("crop dimensions are valid"))
+    dispatch_image!(image, buf => {
+        let region = buf.roi(x, y, width, height).expect("the region was checked to fit");
+        Ok(region.to_buf().into())
+    })
 }
 
 /// Resizes an image to `width × height` using `interpolation`.
@@ -109,12 +100,10 @@ pub fn resize(
             out
         })
         .collect();
-    Ok(interleave_planes(
-        width,
-        height,
-        image.sample_type(),
-        &out_planes,
-    ))
+    Ok(
+        Image::from_channel_planes(width, height, image.sample_type(), &out_planes)
+            .expect("every output plane covers the output image"),
+    )
 }
 
 /// Flips an image horizontally and/or vertically.
@@ -122,12 +111,33 @@ pub fn flip(image: &Image, horizontal: bool, vertical: bool) -> Image {
     if !horizontal && !vertical {
         return image.clone();
     }
-    let w = image.width() as usize;
-    let h = image.height() as usize;
-    let channels = image.channels() as usize;
-    let samples = flip_samples(image.samples(), w, h, channels, horizontal, vertical);
-    Image::new(image.width(), image.height(), image.channels(), samples)
-        .expect("dimensions match source image")
+    dispatch_image!(image, buf: T => {
+        let channels = buf.channels() as usize;
+        let mut samples: Vec<T> = Vec::with_capacity(buf.as_slice().len());
+        let push = |row: &[T]| {
+            if !horizontal {
+                samples.extend_from_slice(row);
+                return;
+            }
+            match channels {
+                1 => push_mirrored::<T, 1>(row, &mut samples),
+                2 => push_mirrored::<T, 2>(row, &mut samples),
+                3 => push_mirrored::<T, 3>(row, &mut samples),
+                4 => push_mirrored::<T, 4>(row, &mut samples),
+                _ => row
+                    .chunks_exact(channels)
+                    .rev()
+                    .for_each(|pixel| samples.extend_from_slice(pixel)),
+            }
+        };
+        if vertical {
+            buf.rows().rev().for_each(push);
+        } else {
+            buf.rows().for_each(push);
+        }
+        Image::new(buf.width(), buf.height(), buf.channels(), samples)
+            .expect("a flip keeps the extents of its input")
+    })
 }
 
 /// Rotates an image counter-clockwise around its center by `angle_deg` degrees, keeping the same
@@ -320,91 +330,19 @@ pub fn undistort(
             out
         })
         .collect();
-    Ok(interleave_planes(
+    Ok(Image::from_channel_planes(
         image.width(),
         image.height(),
         image.sample_type(),
         &out_planes,
-    ))
+    )
+    .expect("every output plane covers the output image"))
 }
 
-fn crop_slice<T: Copy>(
-    src: &[T],
-    src_w: usize,
-    x: usize,
-    y: usize,
-    dst_w: usize,
-    dst_h: usize,
-    channels: usize,
-) -> Vec<T> {
-    let mut out = Vec::with_capacity(dst_w * dst_h * channels);
-    let row_elems = dst_w * channels;
-    for row in 0..dst_h {
-        let start = ((y + row) * src_w + x) * channels;
-        out.extend_from_slice(&src[start..start + row_elems]);
-    }
-    out
-}
-
-fn crop_samples(
-    samples: &Samples,
-    src_w: usize,
-    x: usize,
-    y: usize,
-    dst_w: usize,
-    dst_h: usize,
-    channels: usize,
-) -> Samples {
-    match samples {
-        Samples::U8(v) => Samples::U8(crop_slice(v, src_w, x, y, dst_w, dst_h, channels)),
-        Samples::U16(v) => Samples::U16(crop_slice(v, src_w, x, y, dst_w, dst_h, channels)),
-        Samples::U32(v) => Samples::U32(crop_slice(v, src_w, x, y, dst_w, dst_h, channels)),
-        Samples::I8(v) => Samples::I8(crop_slice(v, src_w, x, y, dst_w, dst_h, channels)),
-        Samples::I16(v) => Samples::I16(crop_slice(v, src_w, x, y, dst_w, dst_h, channels)),
-        Samples::I32(v) => Samples::I32(crop_slice(v, src_w, x, y, dst_w, dst_h, channels)),
-        Samples::F32(v) => Samples::F32(crop_slice(v, src_w, x, y, dst_w, dst_h, channels)),
-        Samples::F64(v) => Samples::F64(crop_slice(v, src_w, x, y, dst_w, dst_h, channels)),
-    }
-}
-
-fn flip_slice<T: Copy>(
-    src: &[T],
-    w: usize,
-    h: usize,
-    channels: usize,
-    horizontal: bool,
-    vertical: bool,
-) -> Vec<T> {
-    let mut out = Vec::with_capacity(w * h * channels);
-    for y in 0..h {
-        let sy = if vertical { h - 1 - y } else { y };
-        for x in 0..w {
-            let sx = if horizontal { w - 1 - x } else { x };
-            let start = (sy * w + sx) * channels;
-            out.extend_from_slice(&src[start..start + channels]);
-        }
-    }
-    out
-}
-
-fn flip_samples(
-    samples: &Samples,
-    w: usize,
-    h: usize,
-    channels: usize,
-    horizontal: bool,
-    vertical: bool,
-) -> Samples {
-    match samples {
-        Samples::U8(v) => Samples::U8(flip_slice(v, w, h, channels, horizontal, vertical)),
-        Samples::U16(v) => Samples::U16(flip_slice(v, w, h, channels, horizontal, vertical)),
-        Samples::U32(v) => Samples::U32(flip_slice(v, w, h, channels, horizontal, vertical)),
-        Samples::I8(v) => Samples::I8(flip_slice(v, w, h, channels, horizontal, vertical)),
-        Samples::I16(v) => Samples::I16(flip_slice(v, w, h, channels, horizontal, vertical)),
-        Samples::I32(v) => Samples::I32(flip_slice(v, w, h, channels, horizontal, vertical)),
-        Samples::F32(v) => Samples::F32(flip_slice(v, w, h, channels, horizontal, vertical)),
-        Samples::F64(v) => Samples::F64(flip_slice(v, w, h, channels, horizontal, vertical)),
-    }
+/// Appends the pixels of `row`, `N` samples each, in reverse order. Knowing the pixel size at
+/// compile time turns each pixel copy into a few moves instead of a `memcpy` call.
+fn push_mirrored<T: Copy, const N: usize>(row: &[T], out: &mut Vec<T>) {
+    out.extend(row.as_chunks::<N>().0.iter().rev().flatten());
 }
 
 fn affine_inverse(
@@ -443,12 +381,10 @@ fn affine_inverse(
             out
         })
         .collect();
-    Ok(interleave_planes(
-        width,
-        height,
-        image.sample_type(),
-        &out_planes,
-    ))
+    Ok(
+        Image::from_channel_planes(width, height, image.sample_type(), &out_planes)
+            .expect("every output plane covers the output image"),
+    )
 }
 
 fn sample_plane(
@@ -505,24 +441,6 @@ fn catmull_rom(t: f64) -> f64 {
     }
 }
 
-fn interleave_planes(
-    width: u32,
-    height: u32,
-    sample_type: crate::image::SampleType,
-    planes: &[Vec<f64>],
-) -> Image {
-    let channels = planes.len();
-    let pixels = width as usize * height as usize;
-    let mut interleaved = vec![0.0; pixels * channels];
-    for (c, plane) in planes.iter().enumerate() {
-        for (p, &v) in plane.iter().enumerate() {
-            interleaved[p * channels + c] = v;
-        }
-    }
-    let samples = Samples::from_f64_vec(sample_type, &interleaved);
-    Image::new(width, height, channels as u32, samples).expect("dimensions are valid")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,9 +449,20 @@ mod tests {
     fn crop_and_flip_preserve_expected_pixels() {
         let img = Image::new(4, 2, 1, vec![1u8, 2, 3, 4, 5, 6, 7, 8]).unwrap();
         let cropped = crop(&img, 1, 0, 2, 2).unwrap();
-        assert_eq!(cropped.samples().as_u8().unwrap(), &[2, 3, 6, 7]);
+        assert_eq!(cropped.as_slice::<u8>().unwrap(), &[2, 3, 6, 7]);
         let flipped = flip(&cropped, true, true);
-        assert_eq!(flipped.samples().as_u8().unwrap(), &[7, 6, 3, 2]);
+        assert_eq!(flipped.as_slice::<u8>().unwrap(), &[7, 6, 3, 2]);
+    }
+
+    #[test]
+    fn horizontal_flip_keeps_channels_of_each_pixel_together() {
+        for channels in [3u32, 5] {
+            let samples: Vec<u16> = (0..2 * channels as u16).collect();
+            let img = Image::new(2, 1, channels, samples.clone()).unwrap();
+            let (left, right) = samples.split_at(channels as usize);
+            let flipped = flip(&img, true, false);
+            assert_eq!(flipped.as_slice::<u16>().unwrap(), [right, left].concat());
+        }
     }
 
     #[test]
@@ -546,7 +475,7 @@ mod tests {
         ] {
             let out = resize(&img, 10, 6, interp).unwrap();
             assert_eq!((out.width(), out.height()), (10, 6));
-            assert!(out.samples().as_u8().unwrap().iter().all(|&v| v == 120));
+            assert!(out.as_slice::<u8>().unwrap().iter().all(|&v| v == 120));
         }
     }
 

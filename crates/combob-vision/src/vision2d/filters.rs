@@ -207,7 +207,7 @@ mod tests {
         assert_eq!(blurred.sample_type(), SampleType::U8);
         // Corners average 4 samples, edges 6, and the center 9: 255/4, 255/6, and 255/9.
         assert_eq!(
-            blurred.samples().as_u8().unwrap(),
+            blurred.as_slice::<u8>().unwrap(),
             &[64, 43, 64, 43, 28, 43, 64, 43, 64]
         );
     }
@@ -216,7 +216,7 @@ mod tests {
     fn mean_of_a_uniform_image_is_that_value() {
         let image = Image::new(5, 4, 1, vec![10u8; 20]).unwrap();
         assert_eq!(
-            mean(&image, 3).unwrap().samples().as_u8().unwrap(),
+            mean(&image, 3).unwrap().as_slice::<u8>().unwrap(),
             &[10; 20]
         );
     }
@@ -225,7 +225,7 @@ mod tests {
     fn mean_keeps_floating_point_averages_exact() {
         let image = Image::new(2, 1, 1, vec![0.0f64, 1.0]).unwrap();
         let averaged = mean(&image, 1).unwrap();
-        assert_eq!(averaged.samples().as_f64().unwrap(), &[0.5, 0.5]);
+        assert_eq!(averaged.as_slice::<f64>().unwrap(), &[0.5, 0.5]);
     }
 
     #[test]
@@ -233,7 +233,7 @@ mod tests {
         let mut image = Image::new(5, 5, 1, vec![10u8; 25]).unwrap();
         image.set(2, 2, 0, 255.0);
         let denoised = median(&image, 1).unwrap();
-        assert_eq!(denoised.samples().as_u8().unwrap(), &[10; 25]);
+        assert_eq!(denoised.as_slice::<u8>().unwrap(), &[10; 25]);
     }
 
     #[test]
@@ -242,7 +242,7 @@ mod tests {
         let filtered = median(&image, 1).unwrap();
         // Border windows hold 4 or 6 samples and take the upper median; the center holds 9.
         assert_eq!(
-            filtered.samples().as_u8().unwrap(),
+            filtered.as_slice::<u8>().unwrap(),
             &[4, 4, 5, 5, 5, 6, 7, 7, 8]
         );
     }
@@ -250,14 +250,14 @@ mod tests {
     #[test]
     fn gaussian_preserves_uniform_images_and_energy() {
         let uniform = Image::new(9, 9, 1, vec![100.0f64; 81]).unwrap();
-        for value in gaussian(&uniform, 1.0).unwrap().samples().as_f64().unwrap() {
+        for value in gaussian(&uniform, 1.0).unwrap().as_slice::<f64>().unwrap() {
             assert_close(*value, 100.0);
         }
 
         let mut impulse = Image::zeros(9, 9, 1, SampleType::F64).unwrap();
         impulse.set(4, 4, 0, 255.0);
         let blurred = gaussian(&impulse, 1.0).unwrap();
-        let samples = blurred.samples().as_f64().unwrap();
+        let samples = blurred.as_slice::<f64>().unwrap();
         assert_close(samples.iter().sum::<f64>(), 255.0);
         assert!(blurred.get(4, 4, 0) < 255.0);
         assert_close(blurred.get(3, 4, 0), blurred.get(5, 4, 0));
@@ -291,14 +291,14 @@ mod tests {
     fn signed_samples_keep_their_sign() {
         let image = Image::new(3, 1, 1, vec![-30i16, 0, 30]).unwrap();
         assert_eq!(
-            mean(&image, 1).unwrap().samples().as_i16().unwrap(),
+            mean(&image, 1).unwrap().as_slice::<i16>().unwrap(),
             &[-15, 0, 15]
         );
 
         let mut noisy = Image::new(3, 3, 1, vec![-20i16; 9]).unwrap();
         noisy.set(1, 1, 0, 100.0);
         assert_eq!(
-            median(&noisy, 1).unwrap().samples().as_i16().unwrap(),
+            median(&noisy, 1).unwrap().as_slice::<i16>().unwrap(),
             &[-20; 9]
         );
     }
@@ -312,11 +312,11 @@ mod tests {
 
         let wide = Image::zeros(40, 3, 2, SampleType::U32).unwrap();
         assert_eq!(
-            mean(&wide, 100).unwrap().samples().as_u32().unwrap(),
+            mean(&wide, 100).unwrap().as_slice::<u32>().unwrap(),
             &[0; 240]
         );
         assert_eq!(
-            median(&wide, 100).unwrap().samples().as_u32().unwrap(),
+            median(&wide, 100).unwrap().as_slice::<u32>().unwrap(),
             &[0; 240]
         );
     }

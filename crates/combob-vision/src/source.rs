@@ -13,7 +13,7 @@ use std::error::Error;
 use std::fmt;
 use std::time::SystemTime;
 
-use crate::image::{Image, ImageError, SampleType, Samples};
+use crate::image::{Image, ImageError, Sample, SampleType};
 
 pub mod file;
 
@@ -101,24 +101,32 @@ impl RandomSource {
             index: 0,
         })
     }
+
+    /// A frame of samples drawn one by one with `sample`.
+    fn noise<T: Sample>(
+        &mut self,
+        mut sample: impl FnMut(&mut SplitMix64) -> T,
+    ) -> Result<Image, ImageError> {
+        let count = self.width as usize * self.height as usize * self.channels as usize;
+        let samples = (0..count).map(|_| sample(&mut self.random)).collect();
+        Image::new(self.width, self.height, self.channels, samples)
+    }
 }
 
 impl ImageSource for RandomSource {
     fn next_frame(&mut self) -> Result<Option<Frame>, SourceError> {
-        let count = self.width as usize * self.height as usize * self.channels as usize;
-        let random = &mut self.random;
-        let samples = match self.sample_type {
-            SampleType::U8 => Samples::U8((0..count).map(|_| random.next() as u8).collect()),
-            SampleType::U16 => Samples::U16((0..count).map(|_| random.next() as u16).collect()),
-            SampleType::U32 => Samples::U32((0..count).map(|_| random.next() as u32).collect()),
-            SampleType::I8 => Samples::I8((0..count).map(|_| random.next() as i8).collect()),
-            SampleType::I16 => Samples::I16((0..count).map(|_| random.next() as i16).collect()),
-            SampleType::I32 => Samples::I32((0..count).map(|_| random.next() as i32).collect()),
-            SampleType::F32 => Samples::F32((0..count).map(|_| random.unit() as f32).collect()),
-            SampleType::F64 => Samples::F64((0..count).map(|_| random.unit()).collect()),
+        let image = match self.sample_type {
+            SampleType::U8 => self.noise(|random| random.next() as u8),
+            SampleType::U16 => self.noise(|random| random.next() as u16),
+            SampleType::U32 => self.noise(|random| random.next() as u32),
+            SampleType::I8 => self.noise(|random| random.next() as i8),
+            SampleType::I16 => self.noise(|random| random.next() as i16),
+            SampleType::I32 => self.noise(|random| random.next() as i32),
+            SampleType::F32 => self.noise(|random| random.unit() as f32),
+            SampleType::F64 => self.noise(SplitMix64::unit),
         };
         let frame = Frame {
-            image: Image::new(self.width, self.height, self.channels, samples)?,
+            image: image?,
             index: self.index,
             captured_at: SystemTime::now(),
         };
@@ -199,7 +207,7 @@ mod tests {
         let mut source = RandomSource::new(64, 64, 1, SampleType::U8, 5).unwrap();
         let image = source.next_frame().unwrap().unwrap().image;
 
-        let samples = image.samples().as_u8().unwrap();
+        let samples = image.as_slice::<u8>().unwrap();
         assert!(samples.iter().any(|&value| value < 16));
         assert!(samples.iter().any(|&value| value > 240));
     }

@@ -348,7 +348,7 @@ pub fn run_summary(report: &Report) -> Json {
             if let Some(image) = node.image() {
                 entry["width"] = json!(image.width());
                 entry["height"] = json!(image.height());
-                entry["sample_type"] = json!(format!("{:?}", image.sample_type()).to_lowercase());
+                entry["sample_type"] = json!(image.sample_type().name());
                 entry["frame"] = json!(node.frame);
                 entry["channels"] = preview::statistics(image)
                     .iter()
