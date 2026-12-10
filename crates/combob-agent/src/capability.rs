@@ -18,25 +18,12 @@ use crate::schema::SchemaError;
 /// value.
 pub const SCHEMA_DIALECT: &str = "https://json-schema.org/draft/2020-12/schema";
 
-/// A hint for representing repeated operations in model context. It never affects recording or
-/// authorization.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContextPolicy {
-    /// Add nothing beyond the ordinary history of each request.
-    Detailed,
-    /// Also give the model counts of completed, failed, and other requests plus the latest result.
-    Aggregate,
-    /// Also give the model only the latest request's status and result.
-    LatestState,
-}
-
 /// A declarative description of one operation the host is willing to expose. It carries no
 /// implementation; the host maps [`id`](Self::id) to its own code.
 ///
 /// Build one with a struct literal that names the four identity fields and uses
-/// `..CapabilityDescriptor::default()` for metadata that matches the defaults: no cancellation,
-/// progress, or aggregation.
+/// `..CapabilityDescriptor::default()` for metadata that matches the defaults: no cancellation or
+/// progress.
 ///
 /// `supports_cancellation` and `supports_progress` are metadata for the host; ComboBee does not
 /// act on them.
@@ -54,7 +41,6 @@ pub struct CapabilityDescriptor {
     pub input_schema: Json,
     pub supports_cancellation: bool,
     pub supports_progress: bool,
-    pub context_policy: ContextPolicy,
 }
 
 impl Default for CapabilityDescriptor {
@@ -66,7 +52,6 @@ impl Default for CapabilityDescriptor {
             input_schema: Json::Null,
             supports_cancellation: false,
             supports_progress: false,
-            context_policy: ContextPolicy::Detailed,
         }
     }
 }
@@ -464,11 +449,9 @@ mod tests {
         let mut complete = value;
         complete["supports_cancellation"] = json!(true);
         complete["supports_progress"] = json!(false);
-        complete["context_policy"] = json!("aggregate");
         let descriptor: CapabilityDescriptor = serde_json::from_value(complete).unwrap();
         assert!(descriptor.supports_cancellation);
         assert!(!descriptor.supports_progress);
-        assert_eq!(descriptor.context_policy, ContextPolicy::Aggregate);
     }
 
     #[test]

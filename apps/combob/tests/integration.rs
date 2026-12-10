@@ -92,8 +92,10 @@ impl Fixture {
             .expect("connected provider")
             .requests()
             .unwrap();
-        match requests[call + 1].messages.last() {
-            Some(combob_agent::model::Message::Tool { result, .. }) => result.clone(),
+        match requests[call + 1].input.last() {
+            Some(combob_agent::model::InputItem::FunctionCallOutput { output, .. }) => {
+                serde_json::from_str(output).expect("tool result JSON")
+            }
             other => panic!("tool result expected, got {other:?}"),
         }
     }

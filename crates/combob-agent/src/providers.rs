@@ -1,16 +1,15 @@
 //! Bundled model provider adapters implementing the public [`crate::model`] contract.
 //!
 //! One adapter per service — [`OpenAiProvider`], [`DeepSeekProvider`], and [`OllamaProvider`] —
-//! each owning its endpoint, credentials, and reasoning rules. There is no generic
-//! "OpenAI-compatible endpoint" adapter to configure. The host reads any environment variables or
-//! API keys; the library never does. The bundled transport, built on `reqwest` and `rustls`, runs
-//! requests on the active Tokio runtime (falling back to a lazy shared runtime when called from a
-//! non-Tokio thread), so hosts need no async runtime, and [`HttpClient`] lets tests inject their
-//! own transport.
+//! each speaking the stateless OpenAI Responses API (`POST /responses` with `store: false`). There
+//! is no generic "OpenAI-compatible endpoint" adapter to configure. The host reads any environment
+//! variables or API keys; the library never does. The bundled transport, built on `reqwest` and
+//! `rustls`, runs requests on the active Tokio runtime (falling back to a lazy shared runtime when
+//! called from a non-Tokio thread), so hosts need no async runtime, and [`HttpClient`] lets tests
+//! inject their own transport.
 //!
-//! Protocol references: <https://api-docs.deepseek.com/api/create-chat-completion>,
-//! <https://api-docs.deepseek.com/guides/thinking_mode>,
-//! <https://platform.openai.com/docs/api-reference/chat>, and
+//! Protocol references: <https://platform.openai.com/docs/api-reference/responses>,
+//! <https://api-docs.deepseek.com/guides/responses_api/>, and
 //! <https://docs.ollama.com/api/openai-compatibility>.
 
 mod deepseek;
@@ -21,7 +20,7 @@ pub use deepseek::{DeepSeekConfig, DeepSeekProvider};
 pub use ollama::{OllamaConfig, OllamaProvider};
 pub use openai::{OpenAiConfig, OpenAiProvider};
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -34,8 +33,8 @@ use serde_json::{Value, json};
 
 use crate::cancellation::{Cancellation, WaitCancelled};
 use crate::model::{
-    Message, ModelError, ModelErrorClass, ModelEvent, ModelProvider, ModelRequest, ModelResponse,
-    ModelStream, ProviderStatus, ReasoningReplay, ToolCall, ToolDefinition, Usage, block_on,
+    InputItem, ModelError, ModelErrorClass, ModelEvent, ModelProvider, ModelRequest, ModelResponse,
+    ModelStream, ProviderStatus, ToolCall, ToolDefinition, Usage, block_on,
 };
 use crate::time::{Clock, Sleep, SystemClock};
 
@@ -344,20 +343,19 @@ impl Endpoint {
             .map_err(|_| invalid_request("invalid endpoint URL"))
     }
 
-    /// Builds the streaming request for `body`; it connects lazily on the first poll.
-    fn chat_stream(
+    /// Builds the streaming Responses API request for `body`; it connects lazily on the first poll.
+    fn responses_stream(
         &self,
         request: ModelRequest,
         body: Value,
         mut headers: Vec<(String, String)>,
-        replay: Replay,
     ) -> Result<Box<dyn ModelStream>, ModelError> {
         let body = serde_json::to_vec(&body)
             .map_err(|_| invalid_request("failed to serialize request body"))?;
-        let url = self.url("chat/completions")?.to_string();
+        let url = self.url("responses")?.to_string();
         headers.push(("Accept".into(), "text/event-stream".into()));
         headers.push(("Content-Type".into(), "application/json".into()));
-        Ok(Box::new(ChatStream::new(
+        Ok(Box::new(ResponsesStream::new(
             self.client.clone(),
             self.clock.clone(),
             url,
@@ -366,7 +364,6 @@ impl Endpoint {
             request.cancellation,
             // The stricter of the caller's and the provider's limits wins.
             request.timeout.min(self.timeout),
-            replay.field,
             self.max_response_bytes,
         )?))
     }
@@ -443,41 +440,6 @@ impl Endpoint {
         ))
     }
 
-    /// Sends a JSON POST to `url` and parses the JSON response, returning `Ok(None)` for
-    /// non-2xx statuses (such as 404 when a backend does not implement the endpoint).
-    fn post_json(&self, url: Url, body: &Value) -> Result<Option<Value>, ModelError> {
-        let deadline = self
-            .clock
-            .now()
-            .checked_add(self.timeout)
-            .ok_or_else(|| invalid_request("provider request timeout is too large"))?;
-        let body = serde_json::to_vec(body)
-            .map_err(|_| invalid_request("failed to serialize request body"))?;
-        let mut response = block_on(self.client.send(HttpRequest {
-            method: HttpMethod::Post,
-            url: url.to_string(),
-            headers: vec![
-                ("Accept".into(), "application/json".into()),
-                ("Content-Type".into(), "application/json".into()),
-            ],
-            body: Some(body),
-            timeout: self.timeout,
-            cancellation: Cancellation::new(),
-        }))
-        .map_err(transport_error)?;
-        if !(200..300).contains(&response.status) {
-            return Ok(None);
-        }
-        let bytes = self.read_bounded_body(
-            &mut *response.body,
-            deadline,
-            "provider metadata response exceeds byte limit",
-        )?;
-        let value = serde_json::from_slice(&bytes)
-            .map_err(|_| invalid_response("invalid provider metadata response"))?;
-        Ok(Some(value))
-    }
-
     fn read_bounded_body(
         &self,
         body: &mut dyn HttpBody,
@@ -520,57 +482,8 @@ enum FetchedModels {
     Status(ProviderStatus),
 }
 
-/// Assistant-message reasoning rules, fixed per adapter rather than configurable.
-#[derive(Clone, Copy)]
-struct Replay {
-    /// Request field that carries reasoning back to the provider.
-    field: Option<&'static str>,
-    policy: ReasoningReplay,
-}
-
-impl Replay {
-    /// The provider exposes and accepts no reasoning.
-    const NONE: Self = Self {
-        field: None,
-        policy: ReasoningReplay::Never,
-    };
-
-    const fn new(field: &'static str, policy: ReasoningReplay) -> Self {
-        Self {
-            field: Some(field),
-            policy,
-        }
-    }
-
-    /// Reasoning to replay on an assistant message, if any. `Required` sends the field even when
-    /// it is empty once a message carries tool calls; `Optional` sends only nonempty reasoning.
-    fn replayed<'a>(
-        &self,
-        reasoning: &'a str,
-        has_tool_calls: bool,
-    ) -> Option<(&'static str, &'a str)> {
-        let field = self.field?;
-        match self.policy {
-            ReasoningReplay::Never => None,
-            ReasoningReplay::Optional if !reasoning.is_empty() => Some((field, reasoning)),
-            ReasoningReplay::Optional => None,
-            ReasoningReplay::Required if has_tool_calls || !reasoning.is_empty() => {
-                Some((field, reasoning))
-            }
-            ReasoningReplay::Required => None,
-        }
-    }
-}
-
-/// Builds the chat-completions body every bundled adapter sends.
-///
-/// The adapters differ in whether assistant messages replay reasoning, in the name of the output
-/// token limit, and in extra control fields, which they add to the returned object themselves.
-fn chat_completions_body(
-    request: &ModelRequest,
-    replay: Replay,
-    max_tokens_field: &'static str,
-) -> Result<Value, ModelError> {
+/// Builds the stateless Responses API request body every bundled adapter sends.
+fn responses_body(request: &ModelRequest) -> Result<Value, ModelError> {
     if request.model.trim().is_empty() {
         return Err(invalid_request("a model name is required"));
     }
@@ -585,21 +498,18 @@ fn chat_completions_body(
             "invalid request timeout or generation settings",
         ));
     }
-    if request.messages.is_empty() {
-        return Err(invalid_request("at least one message is required"));
+    if request.input.is_empty() {
+        return Err(invalid_request("at least one input item is required"));
     }
-    let messages: Vec<_> = request
-        .messages
-        .iter()
-        .map(|message| message_json(message, replay))
-        .collect();
-    // `include_usage` makes the server append a final usage chunk; the stream waits for it.
     let mut body = json!({
         "model": request.model,
-        "messages": messages,
+        "input": request.input,
         "stream": true,
-        "stream_options": {"include_usage": true},
+        "store": false,
     });
+    if !request.instructions.is_empty() {
+        body["instructions"] = json!(request.instructions);
+    }
     if !request.tools.is_empty() {
         body["tools"] = tools_json(&request.tools);
     }
@@ -607,39 +517,9 @@ fn chat_completions_body(
         body["temperature"] = json!(temperature);
     }
     if let Some(max_tokens) = request.generation.max_output_tokens {
-        body[max_tokens_field] = json!(max_tokens);
+        body["max_output_tokens"] = json!(max_tokens);
     }
     Ok(body)
-}
-
-/// Assistant `content` is always sent, even when empty, because a tool-call message may have no
-/// text. Tool arguments and results are JSON-encoded strings, as the wire format expects.
-fn message_json(message: &Message, replay: Replay) -> Value {
-    match message {
-        Message::System { text } => json!({"role": "system", "content": text}),
-        Message::User { text } => json!({"role": "user", "content": text}),
-        Message::Assistant {
-            text,
-            reasoning,
-            tool_calls,
-        } => {
-            let mut value = json!({"role": "assistant", "content": text});
-            if let Some((field, reasoning)) = replay.replayed(reasoning, !tool_calls.is_empty()) {
-                value[field] = json!(reasoning);
-            }
-            if !tool_calls.is_empty() {
-                value["tool_calls"] =
-                    json!(tool_calls.iter().map(|call| json!({
-                    "id": call.id, "type": "function",
-                    "function": {"name": call.name, "arguments": call.arguments.to_string()}
-                })).collect::<Vec<_>>());
-            }
-            value
-        }
-        Message::Tool { call_id, result } => json!({
-            "role": "tool", "tool_call_id": call_id, "content": result.to_string()
-        }),
-    }
 }
 
 fn tools_json(tools: &[ToolDefinition]) -> Value {
@@ -648,11 +528,9 @@ fn tools_json(tools: &[ToolDefinition]) -> Value {
             .iter()
             .map(|tool| json!({
                 "type": "function",
-                "function": {
-                    "name": tool.name,
-                    "description": tool.description,
-                    "parameters": tool.parameters
-                }
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": tool.parameters
             }))
             .collect::<Vec<_>>()
     )
@@ -679,55 +557,14 @@ fn default_dependencies() -> (Arc<dyn HttpClient>, Arc<dyn Clock>) {
     )
 }
 
-#[derive(Default)]
-struct PendingCall {
-    id: String,
-    name: String,
-    arguments: String,
-}
-
-#[derive(Deserialize)]
-struct Chunk {
-    choices: Vec<Choice>,
-    usage: Option<WireUsage>,
-}
-
-#[derive(Deserialize)]
-struct Choice {
-    index: usize,
-    delta: Value,
-    finish_reason: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct WireUsage {
-    prompt_tokens: u64,
-    completion_tokens: u64,
-}
-
-#[derive(Deserialize)]
-struct CallDelta {
-    index: usize,
-    id: Option<String>,
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    function: Option<FunctionDelta>,
-}
-
-#[derive(Deserialize)]
-struct FunctionDelta {
-    name: Option<String>,
-    arguments: Option<String>,
-}
-
 struct PendingSend {
     client: Arc<dyn HttpClient>,
     request: HttpRequest,
     exchange: Option<HttpSendFuture>,
 }
 
-/// The [`ModelStream`](crate::model::ModelStream) that reads one chat-completions SSE response.
-struct ChatStream {
+/// The [`ModelStream`](crate::model::ModelStream) that reads one Responses API SSE stream.
+struct ResponsesStream {
     pending: Option<PendingSend>,
     body: Option<Box<dyn HttpBody>>,
     clock: Arc<dyn Clock>,
@@ -735,7 +572,6 @@ struct ChatStream {
     cancelled: WaitCancelled,
     deadline: Instant,
     deadline_timer: Sleep,
-    reasoning_field: Option<&'static str>,
     max_bytes: usize,
     received: usize,
     /// Raw bytes not yet split into lines. Lines are decoded as UTF-8 only once complete, so a
@@ -746,18 +582,22 @@ struct ChatStream {
     skip_lf: bool,
     /// A byte-order mark is only legal at the very start of the stream.
     first_line: bool,
+    /// The `event:` field of the SSE event being assembled, if present.
+    event_name: Option<String>,
     /// The `data:` lines of the event being assembled, each terminated by `\n`.
     data: String,
-    /// Deltas decoded from one chunk and not yet handed to the caller.
+    /// Deltas decoded from one event and not yet handed to the caller.
     events: VecDeque<ModelEvent>,
-    /// The final response, built up as chunks arrive.
+    /// Completed output items received via `response.output_item.done`, tagged by `output_index`.
+    done_items: Vec<(usize, Value)>,
+    /// The final response, built up as events arrive.
     result: ModelResponse,
-    /// Tool calls under assembly, keyed by their index in the response.
-    calls: BTreeMap<usize, PendingCall>,
+    /// Whether a terminal `response.completed` or `response.incomplete` event was received.
+    completed: bool,
     terminal: bool,
 }
 
-impl ChatStream {
+impl ResponsesStream {
     #[allow(clippy::too_many_arguments)]
     fn new(
         client: Arc<dyn HttpClient>,
@@ -767,7 +607,6 @@ impl ChatStream {
         body: Vec<u8>,
         cancellation: Cancellation,
         timeout: Duration,
-        reasoning_field: Option<&'static str>,
         max_bytes: usize,
     ) -> Result<Self, ModelError> {
         let deadline = clock
@@ -793,16 +632,17 @@ impl ChatStream {
             cancelled: cancellation.cancelled(),
             cancellation,
             deadline,
-            reasoning_field,
             max_bytes,
             received: 0,
             buffer: vec![],
             skip_lf: false,
             first_line: true,
+            event_name: None,
             data: String::new(),
             events: VecDeque::new(),
+            done_items: Vec::new(),
             result: ModelResponse::default(),
-            calls: BTreeMap::new(),
+            completed: false,
             terminal: false,
         })
     }
@@ -924,8 +764,9 @@ impl ChatStream {
         if line.is_empty() {
             return self.dispatch();
         }
-        // Comments and the `event`, `id`, and `retry` fields are ignored; only `data` matters.
-        if let Some(data) = line.strip_prefix("data:") {
+        if let Some(event) = line.strip_prefix("event:") {
+            self.event_name = Some(event.strip_prefix(' ').unwrap_or(event).to_owned());
+        } else if let Some(data) = line.strip_prefix("data:") {
             self.data.push_str(data.strip_prefix(' ').unwrap_or(data));
             self.data.push('\n');
         }
@@ -958,7 +799,6 @@ impl ChatStream {
 
     fn finish_at_eof(&mut self) -> Result<ModelEvent, ModelError> {
         self.check_interrupted()?;
-        // A final finish chunk is required even if the server omits [DONE].
         if !self.buffer.is_empty() || !self.data.is_empty() {
             return Err(invalid_response("truncated SSE event"));
         }
@@ -966,6 +806,7 @@ impl ChatStream {
     }
 
     fn dispatch(&mut self) -> Result<bool, ModelError> {
+        let event_name = self.event_name.take();
         let data = std::mem::take(&mut self.data);
         let data = data.trim();
         // Events without data, such as keep-alives, are skipped.
@@ -977,123 +818,204 @@ impl ChatStream {
         }
         let raw: Value =
             serde_json::from_str(data).map_err(|_| invalid_response("invalid SSE JSON"))?;
-        if raw.get("error").is_some() {
-            return Err(ModelError::new(
-                ModelErrorClass::Provider,
-                "provider reported a streaming error",
-                false,
-            ));
-        }
-        let chunk: Chunk = serde_json::from_value(raw)
-            .map_err(|_| invalid_response("invalid completion chunk"))?;
-        // Usage typically arrives in a trailing chunk with no choices, after the finish reason.
-        if let Some(usage) = chunk.usage {
-            self.result.usage = Some(Usage {
-                input_tokens: usage.prompt_tokens,
-                output_tokens: usage.completion_tokens,
-            });
-        }
-        if chunk.choices.len() > 1 {
-            return Err(invalid_response(
-                "multiple completion choices are unsupported",
-            ));
-        }
-        for choice in chunk.choices {
-            if choice.index != 0 || !choice.delta.is_object() {
-                return Err(invalid_response("invalid completion choice"));
-            }
-            // Nothing but the usage chunk may follow the finish reason.
-            if !self.result.finish_reason.is_empty() {
-                return Err(invalid_response("completion choice received after finish"));
-            }
-            if let Some(content) = string_field(&choice.delta, "content")? {
-                self.result.text.push_str(content);
-                if !content.is_empty() {
-                    self.events.push_back(ModelEvent::TextDelta(content.into()));
+        let kind = raw
+            .get("type")
+            .and_then(Value::as_str)
+            .or(event_name.as_deref())
+            .unwrap_or("");
+        match kind {
+            "response.output_text.delta" => {
+                if let Some(delta) = string_field(&raw, "delta")?
+                    && !delta.is_empty()
+                {
+                    self.result.text.push_str(delta);
+                    self.events.push_back(ModelEvent::TextDelta(delta.into()));
                 }
             }
-            if let Some(field) = self.reasoning_field
-                && let Some(reasoning) = string_field(&choice.delta, field)?
-            {
-                self.result.reasoning.push_str(reasoning);
-                if !reasoning.is_empty() {
+            "response.reasoning_summary_text.delta"
+            | "response.reasoning_text.delta"
+            | "response.reasoning.delta" => {
+                if let Some(delta) = string_field(&raw, "delta")?
+                    && !delta.is_empty()
+                {
+                    self.result.reasoning.push_str(delta);
                     self.events
-                        .push_back(ModelEvent::ReasoningDelta(reasoning.into()));
+                        .push_back(ModelEvent::ReasoningDelta(delta.into()));
                 }
             }
-            if let Some(calls) = choice
-                .delta
-                .get("tool_calls")
-                .filter(|value| !value.is_null())
-            {
-                let calls: Vec<CallDelta> = serde_json::from_value(calls.clone())
-                    .map_err(|_| invalid_response("invalid tool-call delta"))?;
-                for call in calls {
-                    if call.kind.as_deref().is_some_and(|kind| kind != "function") {
-                        return Err(invalid_response("unsupported tool-call type"));
-                    }
-                    // A call arrives spread over many chunks keyed by `index`, so every part is
-                    // appended. The deltas sent to the caller are diagnostic; the arguments are
-                    // parsed once, in `finish`, when they are complete.
-                    let pending = self.calls.entry(call.index).or_default();
-                    if let Some(id) = call.id {
-                        pending.id.push_str(&id);
-                    }
-                    if let Some(function) = call.function {
-                        if let Some(name) = function.name {
-                            pending.name.push_str(&name);
-                        }
-                        if let Some(arguments) = function.arguments {
-                            pending.arguments.push_str(&arguments);
-                            self.events.push_back(ModelEvent::ToolCallDelta {
-                                index: call.index,
-                                fragment: arguments,
-                            });
-                        }
-                    }
+            "response.function_call_arguments.delta" => {
+                if let Some(delta) = string_field(&raw, "delta")? {
+                    let index = raw
+                        .get("output_index")
+                        .and_then(Value::as_u64)
+                        .and_then(|n| usize::try_from(n).ok())
+                        .unwrap_or(0);
+                    self.events.push_back(ModelEvent::ToolCallDelta {
+                        index,
+                        fragment: delta.into(),
+                    });
                 }
             }
-            if let Some(reason) = choice.finish_reason {
-                if reason.is_empty() {
-                    return Err(invalid_response("empty finish reason"));
+            "response.output_item.done" => {
+                let item = raw
+                    .get("item")
+                    .filter(|v| v.is_object())
+                    .ok_or_else(|| invalid_response("output_item.done missing item object"))?;
+                let index = raw
+                    .get("output_index")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(self.done_items.len());
+                self.done_items.push((index, item.clone()));
+            }
+            "response.completed" | "response.incomplete" => {
+                let response = raw
+                    .get("response")
+                    .filter(|v| v.is_object())
+                    .ok_or_else(|| invalid_response("terminal event missing response object"))?;
+                self.apply_terminal_response(response, kind == "response.incomplete")?;
+                self.completed = true;
+                return Ok(true);
+            }
+            "response.failed" => {
+                return Err(ModelError::new(
+                    ModelErrorClass::Provider,
+                    "provider reported a failed response",
+                    false,
+                ));
+            }
+            "error" => {
+                return Err(ModelError::new(
+                    ModelErrorClass::Provider,
+                    "provider reported a streaming error",
+                    false,
+                ));
+            }
+            _ => {
+                if raw.get("error").is_some_and(|v| !v.is_null()) {
+                    return Err(ModelError::new(
+                        ModelErrorClass::Provider,
+                        "provider reported a streaming error",
+                        false,
+                    ));
                 }
-                self.result.finish_reason = reason;
             }
         }
         Ok(false)
     }
 
-    fn finish(&mut self) -> Result<ModelEvent, ModelError> {
-        if self.result.finish_reason.is_empty() {
-            return Err(invalid_response("stream ended without a finish reason"));
-        }
-        let mut ids = BTreeSet::new();
-        // The map iterates in index order, so a gap in the indices shows up as `expected != index`.
-        for (expected, (index, call)) in std::mem::take(&mut self.calls).into_iter().enumerate() {
-            if expected != index
-                || call.id.is_empty()
-                || call.name.is_empty()
-                || !ids.insert(call.id.clone())
-            {
-                return Err(invalid_response("incomplete or duplicate tool call"));
-            }
-            let arguments: Value = serde_json::from_str(&call.arguments)
-                .map_err(|_| invalid_response("tool-call arguments are not complete JSON"))?;
-            if !arguments.is_object() {
-                return Err(invalid_response("tool-call arguments must be an object"));
-            }
-            self.result.tool_calls.push(ToolCall {
-                id: call.id,
-                name: call.name,
-                arguments,
+    fn apply_terminal_response(
+        &mut self,
+        response: &Value,
+        incomplete: bool,
+    ) -> Result<(), ModelError> {
+        if let Some(usage) = response.get("usage").filter(|v| v.is_object()) {
+            let input_tokens = usage
+                .get("input_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let output_tokens = usage
+                .get("output_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            self.result.usage = Some(Usage {
+                input_tokens,
+                output_tokens,
             });
         }
-        // Calls and finish reason must agree, so a response cut off by a limit, for example, is
-        // rejected instead of having its calls acted on.
-        if (!self.result.tool_calls.is_empty() && self.result.finish_reason != "tool_calls")
-            || (self.result.tool_calls.is_empty() && self.result.finish_reason == "tool_calls")
-        {
-            return Err(invalid_response("tool calls and finish reason disagree"));
+        self.result.finish_reason = if incomplete {
+            response
+                .get("incomplete_details")
+                .and_then(|d| d.get("reason"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("incomplete")
+                .to_owned()
+        } else {
+            response
+                .get("status")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("completed")
+                .to_owned()
+        };
+
+        // Prefer `response.output_item.done` items (sorted by `output_index`) when present, since
+        // streaming gateways sometimes omit or trim `response.output`; otherwise fall back to
+        // `response.output`.
+        let items: Vec<Value> = if !self.done_items.is_empty() {
+            let mut sorted = std::mem::take(&mut self.done_items);
+            sorted.sort_by_key(|(index, _)| *index);
+            sorted.into_iter().map(|(_, item)| item).collect()
+        } else if let Some(output) = response.get("output").and_then(Value::as_array) {
+            output.clone()
+        } else {
+            Vec::new()
+        };
+
+        let mut call_ids = BTreeSet::new();
+        for item in items {
+            let item_type = item.get("type").and_then(Value::as_str).unwrap_or("");
+            match item_type {
+                "function_call" => {
+                    let call_id = item
+                        .get("call_id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let name = item
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let raw_args = item.get("arguments").and_then(Value::as_str).unwrap_or("");
+                    if call_id.is_empty() || name.is_empty() || !call_ids.insert(call_id.clone()) {
+                        return Err(invalid_response("incomplete or duplicate function_call"));
+                    }
+                    let arguments: Value = serde_json::from_str(raw_args).map_err(|_| {
+                        invalid_response("function_call arguments are not complete JSON")
+                    })?;
+                    if !arguments.is_object() {
+                        return Err(invalid_response(
+                            "function_call arguments must be an object",
+                        ));
+                    }
+                    self.result.tool_calls.push(ToolCall {
+                        id: call_id,
+                        name,
+                        arguments,
+                    });
+                }
+                "reasoning" => {
+                    if let Some(mut map) = item.as_object().cloned() {
+                        map.remove("type");
+                        self.result
+                            .reasoning_items
+                            .push(InputItem::Reasoning { fields: map });
+                    }
+                }
+                "message" if self.result.text.is_empty() => {
+                    if let Some(parts) = item.get("content").and_then(Value::as_array) {
+                        for part in parts {
+                            if matches!(
+                                part.get("type").and_then(Value::as_str),
+                                Some("output_text" | "text")
+                            ) && let Some(text) = part.get("text").and_then(Value::as_str)
+                            {
+                                self.result.text.push_str(text);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<ModelEvent, ModelError> {
+        if !self.completed {
+            return Err(invalid_response("stream ended before response.completed"));
         }
         Ok(ModelEvent::Finished(std::mem::take(&mut self.result)))
     }
@@ -1103,14 +1025,15 @@ impl ChatStream {
         self.pending = None;
         self.body = None;
         self.buffer.clear();
+        self.event_name = None;
         self.data.clear();
         self.events.clear();
-        self.calls.clear();
+        self.done_items.clear();
         self.result = ModelResponse::default();
     }
 }
 
-impl ModelStream for ChatStream {
+impl ModelStream for ResponsesStream {
     fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<ModelEvent, ModelError>>> {
         if self.terminal {
             return Poll::Ready(None);
@@ -1131,7 +1054,7 @@ fn string_field<'a>(value: &'a Value, field: &str) -> Result<Option<&'a str>, Mo
     match value.get(field) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text)),
-        _ => Err(invalid_response("completion delta field must be a string")),
+        _ => Err(invalid_response("stream delta field must be a string")),
     }
 }
 
@@ -1237,16 +1160,15 @@ mod tests {
         }
     }
 
-    fn stalled_stream(clock: Arc<ManualClock>, cancellation: Cancellation) -> ChatStream {
-        ChatStream::new(
+    fn stalled_stream(clock: Arc<ManualClock>, cancellation: Cancellation) -> ResponsesStream {
+        ResponsesStream::new(
             Arc::new(NeverRespond),
             clock,
-            "http://localhost/v1/chat/completions".into(),
+            "http://localhost/v1/responses".into(),
             vec![],
             vec![],
             cancellation,
             Duration::from_secs(5),
-            None,
             1024,
         )
         .unwrap()
@@ -1323,11 +1245,13 @@ mod tests {
         client
             .expect_send()
             .times(1)
-            .withf(|req| req.method == HttpMethod::Post && req.url.ends_with("/v1/chat/completions"))
+            .withf(|req| req.method == HttpMethod::Post && req.url.ends_with("/v1/responses"))
             .returning(|_| {
                 let sse = concat!(
-                    "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\n",
-                    "data: [DONE]\n\n"
+                    "event: response.output_text.delta\n",
+                    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
+                    "event: response.completed\n",
+                    "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n"
                 );
                 respond(HttpResponse {
                     status: 200,
@@ -1352,9 +1276,8 @@ mod tests {
         let mut stream = provider
             .stream(ModelRequest {
                 model: "qwen3:8b".into(),
-                messages: vec![Message::User {
-                    text: "hello".into(),
-                }],
+                instructions: String::new(),
+                input: vec![InputItem::user("hello")],
                 tools: vec![],
                 generation: GenerationSettings::default(),
                 cancellation: Cancellation::new(),

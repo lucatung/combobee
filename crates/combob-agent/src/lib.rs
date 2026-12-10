@@ -10,7 +10,6 @@ pub mod agent;
 pub mod broker;
 pub mod cancellation;
 pub mod capability;
-pub mod context;
 pub mod event;
 pub mod model;
 pub mod providers;
@@ -20,5 +19,4 @@ pub mod schema;
 pub mod session;
 pub mod time;
 
-mod compaction;
 mod wake;

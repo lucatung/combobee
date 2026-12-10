@@ -24,12 +24,6 @@ use crate::agent::host::ProviderChoice;
 /// Default configuration template shipped with the application and embedded in the binary.
 pub const DEFAULT_SETTINGS_TOML: &str = include_str!("../settings.toml");
 
-/// Default context window for cloud providers when not overridden by config.
-const DEFAULT_CLOUD_CONTEXT_WINDOW: usize = 128_000;
-
-/// Default context window for Ollama when neither runtime discovery nor config provides one.
-const DEFAULT_OLLAMA_CONTEXT_WINDOW: usize = 32_768;
-
 /// Top-level TOML configuration for ComboBee.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -184,33 +178,15 @@ impl AppConfig {
     }
 
     /// Resolves effective [`AgentLimits`] and [`GenerationSettings`] for `(choice, model)`.
-    ///
-    /// Precedence for `context_window`:
-    /// built-in provider default → `discovered_context_window` → `[providers.<choice>]` →
-    /// matching `[models."<pattern>"]`.
     pub fn resolve_session(
         &self,
         choice: ProviderChoice,
         model: &str,
-        discovered_context_window: Option<usize>,
     ) -> (AgentLimits, GenerationSettings) {
         let provider = self.provider_section(choice);
         let model_override = self.match_model(model);
 
-        let builtin_context = match choice {
-            ProviderChoice::Ollama => DEFAULT_OLLAMA_CONTEXT_WINDOW,
-            ProviderChoice::OpenAi | ProviderChoice::DeepSeek => DEFAULT_CLOUD_CONTEXT_WINDOW,
-        };
-        let context_window = model_override
-            .and_then(|m| m.context_window)
-            .or(provider.context_window)
-            .or(discovered_context_window)
-            .unwrap_or(builtin_context);
-
-        let mut limits = AgentLimits {
-            max_context_tokens: context_window,
-            ..AgentLimits::default()
-        };
+        let mut limits = AgentLimits::default();
         if let Some(calls) = self.agent.max_model_calls {
             limits.max_model_calls = calls;
         }
@@ -225,12 +201,6 @@ impl AppConfig {
         }
         if let Some(secs) = self.agent.host_request_timeout_secs {
             limits.host_request_timeout = Duration::from_secs(secs);
-        }
-        if let Some(pct) = self.agent.compaction_threshold_percent {
-            limits.compaction_threshold_percent = pct;
-        }
-        if let Some(reserve) = self.agent.reserved_output_tokens {
-            limits.reserved_output_tokens = reserve;
         }
         if let Some(retries) = self.agent.max_provider_retries {
             limits.max_provider_retries = retries;
@@ -328,7 +298,7 @@ pub struct AppSection {
     pub language: Option<String>,
 }
 
-/// Agent turn and compaction settings.
+/// Agent turn settings.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AgentSection {
@@ -337,8 +307,6 @@ pub struct AgentSection {
     pub request_timeout_secs: Option<u64>,
     pub turn_timeout_secs: Option<u64>,
     pub host_request_timeout_secs: Option<u64>,
-    pub compaction_threshold_percent: Option<u8>,
-    pub reserved_output_tokens: Option<usize>,
     pub max_provider_retries: Option<usize>,
     pub session_instructions: Option<String>,
 }
@@ -362,7 +330,6 @@ pub struct ProviderSection {
     pub timeout_secs: Option<u64>,
     pub max_response_bytes: Option<usize>,
     pub default_model: Option<String>,
-    pub context_window: Option<usize>,
     pub max_output_tokens: Option<u32>,
     pub temperature: Option<f32>,
 }
@@ -371,7 +338,6 @@ pub struct ProviderSection {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ModelSettings {
-    pub context_window: Option<usize>,
     pub max_output_tokens: Option<u32>,
     pub temperature: Option<f32>,
 }
@@ -489,8 +455,7 @@ mod tests {
         let cfg = AppConfig::parse(DEFAULT_SETTINGS_TOML).unwrap();
         assert_eq!(cfg.default_provider(), ProviderChoice::Ollama);
         assert_eq!(cfg.app.language.as_deref(), Some("en"));
-        let (limits, generation) = cfg.resolve_session(ProviderChoice::Ollama, "any", None);
-        assert_eq!(limits.max_context_tokens, DEFAULT_OLLAMA_CONTEXT_WINDOW);
+        let (limits, generation) = cfg.resolve_session(ProviderChoice::Ollama, "any");
         assert_eq!(limits.max_model_calls, 64);
         assert_eq!(limits.max_repairs, 5);
         assert_eq!(limits.turn_timeout, None);
@@ -498,65 +463,37 @@ mod tests {
     }
 
     #[test]
-    fn empty_config_uses_provider_defaults_and_discovery() {
-        let cfg = AppConfig::default();
-        let (ollama_limits, ollama_gen) =
-            cfg.resolve_session(ProviderChoice::Ollama, "any-local", None);
-        assert_eq!(
-            ollama_limits.max_context_tokens,
-            DEFAULT_OLLAMA_CONTEXT_WINDOW
-        );
-        assert_eq!(ollama_gen.max_output_tokens, None);
-
-        let (discovered_limits, _) =
-            cfg.resolve_session(ProviderChoice::Ollama, "any-local", Some(65_536));
-        assert_eq!(discovered_limits.max_context_tokens, 65_536);
-
-        let (cloud_limits, _) = cfg.resolve_session(ProviderChoice::DeepSeek, "any-cloud", None);
-        assert_eq!(
-            cloud_limits.max_context_tokens,
-            DEFAULT_CLOUD_CONTEXT_WINDOW
-        );
-    }
-
-    #[test]
     fn model_matching_prefers_exact_then_most_specific_wildcard() {
         let cfg = AppConfig::parse(
             r#"
             [providers.ollama]
-            context_window = 64000
+            max_output_tokens = 2048
 
             [models."qwen*"]
-            context_window = 32768
             max_output_tokens = 4096
 
             [models."qwen3*"]
-            context_window = 131072
+            max_output_tokens = 8192
             temperature = 0.2
 
             [models."qwen3:8b"]
-            context_window = 40960
+            max_output_tokens = 16384
             "#,
         )
         .unwrap();
 
-        let (exact, _) = cfg.resolve_session(ProviderChoice::Ollama, "qwen3:8b", Some(8192));
-        assert_eq!(exact.max_context_tokens, 40_960);
+        let (_, exact) = cfg.resolve_session(ProviderChoice::Ollama, "qwen3:8b");
+        assert_eq!(exact.max_output_tokens, Some(16384));
 
-        let (specific_glob, specific_gen) =
-            cfg.resolve_session(ProviderChoice::Ollama, "qwen3:32b", Some(8192));
-        assert_eq!(specific_glob.max_context_tokens, 131_072);
+        let (_, specific_gen) = cfg.resolve_session(ProviderChoice::Ollama, "qwen3:32b");
+        assert_eq!(specific_gen.max_output_tokens, Some(8192));
         assert_eq!(specific_gen.temperature, Some(0.2));
 
-        let (broad_glob, broad_gen) =
-            cfg.resolve_session(ProviderChoice::Ollama, "qwen2.5:7b", None);
-        assert_eq!(broad_glob.max_context_tokens, 32_768);
+        let (_, broad_gen) = cfg.resolve_session(ProviderChoice::Ollama, "qwen2.5:7b");
         assert_eq!(broad_gen.max_output_tokens, Some(4096));
 
-        // Unmatched model falls back to provider config over discovery.
-        let (provider_fallback, _) =
-            cfg.resolve_session(ProviderChoice::Ollama, "llama4:latest", Some(16_384));
-        assert_eq!(provider_fallback.max_context_tokens, 64_000);
+        let (_, provider_fallback) = cfg.resolve_session(ProviderChoice::Ollama, "llama4:latest");
+        assert_eq!(provider_fallback.max_output_tokens, Some(2048));
     }
 
     #[test]
@@ -572,8 +509,6 @@ mod tests {
             max_repairs = 4
             request_timeout_secs = 180
             turn_timeout_secs = 600
-            compaction_threshold_percent = 80
-            reserved_output_tokens = 4096
             max_provider_retries = 3
             session_instructions = "Be concise."
             "#,
@@ -582,13 +517,11 @@ mod tests {
 
         assert_eq!(cfg.default_provider(), ProviderChoice::DeepSeek);
         assert_eq!(cfg.app.language.as_deref(), Some("zh"));
-        let (limits, _) = cfg.resolve_session(ProviderChoice::DeepSeek, "chat", None);
+        let (limits, _) = cfg.resolve_session(ProviderChoice::DeepSeek, "chat");
         assert_eq!(limits.max_model_calls, 100);
         assert_eq!(limits.max_repairs, 4);
         assert_eq!(limits.request_timeout, Duration::from_secs(180));
         assert_eq!(limits.turn_timeout, Some(Duration::from_secs(600)));
-        assert_eq!(limits.compaction_threshold_percent, 80);
-        assert_eq!(limits.reserved_output_tokens, 4096);
         assert_eq!(limits.max_provider_retries, 3);
     }
 
@@ -609,7 +542,6 @@ mod tests {
             temperature = 0.25
 
             [models."qwen*"]
-            context_window = 65536
             max_output_tokens = 4096
             "#,
         )
@@ -632,8 +564,8 @@ mod tests {
             original.providers.ollama.temperature
         );
         assert_eq!(
-            restored.models["qwen*"].context_window,
-            original.models["qwen*"].context_window
+            restored.models["qwen*"].max_output_tokens,
+            original.models["qwen*"].max_output_tokens
         );
     }
 }

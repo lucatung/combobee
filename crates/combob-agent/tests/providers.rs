@@ -6,9 +6,8 @@ use std::time::Duration;
 
 use combob_agent::cancellation::Cancellation;
 use combob_agent::model::{
-    GenerationSettings, Message, ModelError, ModelErrorClass, ModelEvent, ModelProvider,
-    ModelRequest, ModelResponse, ModelStream, ProviderStatus, ReasoningReplay, ToolCall,
-    ToolDefinition,
+    GenerationSettings, InputItem, ModelError, ModelErrorClass, ModelEvent, ModelProvider,
+    ModelRequest, ModelResponse, ModelStream, ProviderStatus, ToolDefinition,
 };
 use combob_agent::providers::{
     DeepSeekConfig, DeepSeekProvider, HttpBody, HttpClient, HttpRequest, HttpResponse,
@@ -214,9 +213,8 @@ impl Server {
 fn request() -> ModelRequest {
     ModelRequest {
         model: "test-model".into(),
-        messages: vec![Message::User {
-            text: "Hello".into(),
-        }],
+        instructions: String::new(),
+        input: vec![InputItem::user("Hello")],
         tools: vec![ToolDefinition {
             name: "test__echo".into(),
             description: "Echo".into(),
@@ -226,33 +224,6 @@ fn request() -> ModelRequest {
         cancellation: Cancellation::new(),
         timeout: Duration::from_secs(5),
     }
-}
-
-fn tool_loop_assistant(call_id: &str, reasoning: &str) -> Message {
-    Message::Assistant {
-        text: String::new(),
-        reasoning: reasoning.into(),
-        tool_calls: vec![ToolCall {
-            id: call_id.into(),
-            name: "test__echo".into(),
-            arguments: json!({"a": 1}),
-        }],
-    }
-}
-
-fn tool_loop_request(reasoning: &str) -> ModelRequest {
-    let mut req = request();
-    req.messages = vec![
-        Message::User {
-            text: "user".into(),
-        },
-        tool_loop_assistant("call", reasoning),
-        Message::Tool {
-            call_id: "call".into(),
-            result: json!({"ok": true}),
-        },
-    ];
-    req
 }
 
 /// The JSON body that the Ollama adapter sends for `req` under `config`.
@@ -297,20 +268,30 @@ fn sent_body_openai(config: impl FnOnce(&mut OpenAiConfig), req: ModelRequest) -
         .body
 }
 
-fn event(delta: Value, finish: Option<&str>) -> String {
-    format!(
-        "data: {}\n\n",
-        json!({
-            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]
-        })
+fn sse_event(kind: &str, payload: Value) -> String {
+    format!("event: {kind}\ndata: {payload}\n\n")
+}
+
+fn text_delta(delta: &str) -> String {
+    sse_event(
+        "response.output_text.delta",
+        json!({"type": "response.output_text.delta", "delta": delta}),
+    )
+}
+
+fn completed(output: Value, usage: Option<Value>) -> String {
+    let mut response = json!({"status": "completed", "output": output});
+    if let Some(usage) = usage {
+        response["usage"] = usage;
+    }
+    sse_event(
+        "response.completed",
+        json!({"type": "response.completed", "response": response}),
     )
 }
 
 fn reply(text: &str) -> String {
-    format!(
-        "{}data: [DONE]\n\n",
-        event(json!({"content": text}), Some("stop"))
-    )
+    format!("{}{}", text_delta(text), completed(json!([]), None))
 }
 
 fn collect(
@@ -332,28 +313,47 @@ fn collect(
 #[test]
 fn fragmented_sse_assembles_interleaved_calls_reasoning_and_usage() {
     let mut body = String::from(": keepalive\r\n\r\n");
-    body.push_str(&event(
-        json!({"content": "h\u{e9}", "reasoning": "inspect"}),
-        None,
+    body.push_str(&text_delta("h\u{e9}"));
+    body.push_str(&sse_event(
+        "response.reasoning_summary_text.delta",
+        json!({"type": "response.reasoning_summary_text.delta", "delta": "inspect"}),
     ));
-    body.push_str(&event(json!({"tool_calls": [
-        {"index": 1, "id": "second", "type": "function", "function": {"name": "other", "arguments": "{\"b\":"}},
-        {"index": 0, "id": "first", "type": "function", "function": {"name": "test__", "arguments": "{\"a\":"}}
-    ]}), None));
-    body.push_str(&event(
-        json!({"tool_calls": [
-            {"index": 0, "function": {"name": "echo", "arguments": "1}"}},
-            {"index": 1, "function": {"arguments": "2}"}}
-        ]}),
-        Some("tool_calls"),
+    body.push_str(&sse_event(
+        "response.function_call_arguments.delta",
+        json!({"type": "response.function_call_arguments.delta", "output_index": 2, "delta": "{\"b\":"}),
     ));
-    body.push_str(&format!(
-        "data: {}\n\n",
+    body.push_str(&sse_event(
+        "response.function_call_arguments.delta",
+        json!({"type": "response.function_call_arguments.delta", "output_index": 1, "delta": "{\"a\":1}"}),
+    ));
+    body.push_str(&sse_event(
+        "response.output_item.done",
         json!({
-            "choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": 8}
-        })
+            "type": "response.output_item.done",
+            "output_index": 0,
+            "item": {"type": "reasoning", "id": "rs_1", "encrypted_content": "opaque"}
+        }),
     ));
-    body.push_str("data: [DONE]\n\n");
+    body.push_str(&sse_event(
+        "response.output_item.done",
+        json!({
+            "type": "response.output_item.done",
+            "output_index": 2,
+            "item": {"type": "function_call", "call_id": "second", "name": "other", "arguments": "{\"b\":2}"}
+        }),
+    ));
+    body.push_str(&sse_event(
+        "response.output_item.done",
+        json!({
+            "type": "response.output_item.done",
+            "output_index": 1,
+            "item": {"type": "function_call", "call_id": "first", "name": "test__echo", "arguments": "{\"a\":1}"}
+        }),
+    ));
+    body.push_str(&completed(
+        json!([]),
+        Some(json!({"input_tokens": 12, "output_tokens": 8})),
+    ));
     let body = body.replace('\n', "\r\n");
     let server = Server::new(
         200,
@@ -363,10 +363,12 @@ fn fragmented_sse_assembles_interleaved_calls_reasoning_and_usage() {
     let (events, result) = collect(server.ollama().stream(request()).unwrap()).unwrap();
     assert_eq!(result.text, "h\u{e9}");
     assert_eq!(result.reasoning, "inspect");
+    assert_eq!(result.reasoning_items.len(), 1);
     assert_eq!(result.tool_calls.len(), 2);
     assert_eq!(result.tool_calls[0].id, "first");
     assert_eq!(result.tool_calls[0].name, "test__echo");
     assert_eq!(result.tool_calls[0].arguments, json!({"a": 1}));
+    assert_eq!(result.tool_calls[1].id, "second");
     assert_eq!(result.tool_calls[1].arguments, json!({"b": 2}));
     assert_eq!(result.usage.as_ref().unwrap().input_tokens, 12);
     assert_eq!(result.usage.unwrap().output_tokens, 8);
@@ -385,7 +387,7 @@ fn fragmented_sse_assembles_interleaved_calls_reasoning_and_usage() {
             .iter()
             .filter(|event| matches!(event, ModelEvent::ToolCallDelta { .. }))
             .count(),
-        4
+        2
     );
 }
 
@@ -394,30 +396,29 @@ fn request_maps_history_tools_settings_and_secret_header() {
     let server = Server::sse(reply("ok"));
     let provider = server.deepseek();
     let mut req = request();
+    req.instructions = "system".into();
     req.generation = GenerationSettings {
         temperature: Some(0.25),
         max_output_tokens: Some(100),
     };
-    req.messages = vec![
-        Message::System {
-            text: "system".into(),
+    let mut reasoning_fields = serde_json::Map::new();
+    reasoning_fields.insert("id".into(), json!("rs_1"));
+    reasoning_fields.insert("encrypted_content".into(), json!("opaque"));
+    req.input = vec![
+        InputItem::user("user"),
+        InputItem::Reasoning {
+            fields: reasoning_fields,
         },
-        Message::User {
-            text: "user".into(),
-        },
-        tool_loop_assistant("call", ""),
-        Message::Tool {
+        InputItem::FunctionCall {
             call_id: "call".into(),
-            result: json!({"ok": true}),
+            name: "test__echo".into(),
+            arguments: "{\"a\":1}".into(),
         },
+        InputItem::function_call_output("call", &json!({"ok": true})),
     ];
     collect(provider.stream(req).unwrap()).unwrap();
     let captured = server.request.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(
-        captured
-            .headers
-            .starts_with("POST /v1/chat/completions HTTP/1.1")
-    );
+    assert!(captured.headers.starts_with("POST /v1/responses HTTP/1.1"));
     assert!(
         captured
             .headers
@@ -426,24 +427,20 @@ fn request_maps_history_tools_settings_and_secret_header() {
     );
     assert!(!captured.body.to_string().contains("test-secret"));
     assert_eq!(captured.body["model"], "test-model");
+    assert_eq!(captured.body["instructions"], "system");
+    assert_eq!(captured.body["store"], false);
+    assert_eq!(captured.body["stream"], true);
     assert_eq!(captured.body["temperature"], 0.25);
-    assert_eq!(captured.body["max_tokens"], 100);
-    // DeepSeek thinking is explicitly off, so no reasoning is replayed.
-    assert_eq!(captured.body["thinking"]["type"], "disabled");
-    assert!(captured.body.get("reasoning_effort").is_none());
-    assert_eq!(
-        captured.body["messages"][2]["tool_calls"][0]["function"]["arguments"],
-        "{\"a\":1}"
-    );
-    assert!(
-        captured.body["messages"][2]
-            .get("reasoning_content")
-            .is_none()
-    );
-    assert_eq!(captured.body["messages"][3]["tool_call_id"], "call");
-    assert_eq!(captured.body["messages"][3]["content"], "{\"ok\":true}");
-    assert_eq!(captured.body["tools"][0]["function"]["name"], "test__echo");
-    assert_eq!(captured.body["stream_options"]["include_usage"], true);
+    assert_eq!(captured.body["max_output_tokens"], 100);
+    assert_eq!(captured.body["input"][1]["type"], "reasoning");
+    assert_eq!(captured.body["input"][1]["encrypted_content"], "opaque");
+    assert_eq!(captured.body["input"][2]["type"], "function_call");
+    assert_eq!(captured.body["input"][2]["arguments"], "{\"a\":1}");
+    assert_eq!(captured.body["input"][3]["type"], "function_call_output");
+    assert_eq!(captured.body["input"][3]["call_id"], "call");
+    assert_eq!(captured.body["input"][3]["output"], "{\"ok\":true}");
+    assert_eq!(captured.body["tools"][0]["type"], "function");
+    assert_eq!(captured.body["tools"][0]["name"], "test__echo");
 }
 
 #[test]
@@ -457,9 +454,10 @@ fn json_in_assistant_content_is_plain_text_not_tool_calls() {
         let text = content.to_string();
         let midpoint = text.len() / 2;
         let body = format!(
-            "{}{}data: [DONE]\n\n",
-            event(json!({"content": &text[..midpoint]}), None),
-            event(json!({"content": &text[midpoint..]}), Some("stop"))
+            "{}{}{}",
+            text_delta(&text[..midpoint]),
+            text_delta(&text[midpoint..]),
+            completed(json!([]), None)
         );
         let server = Server::sse(body);
         let provider = server.ollama();
@@ -475,7 +473,7 @@ fn json_in_assistant_content_is_plain_text_not_tool_calls() {
         assert_eq!(response.text, text);
         assert!(response.tool_calls.is_empty());
         let captured = server.request.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(captured.body["tools"][0]["function"]["name"], "test__echo");
+        assert_eq!(captured.body["tools"][0]["name"], "test__echo");
         assert!(captured.body.get("response_format").is_none());
     }
 }
@@ -483,20 +481,14 @@ fn json_in_assistant_content_is_plain_text_not_tool_calls() {
 #[test]
 fn tool_schemas_and_arguments_pass_through_unmodified() {
     let arguments = json!({"label": "x", "config": {"count": null, "tag": "fixed"}});
-    let body = format!(
-        "{}data: [DONE]\n\n",
-        event(
-            json!({"tool_calls": [{
-                "index": 0,
-                "id": "call_1",
-                "type": "function",
-                "function": {
-                    "name": "test__echo",
-                    "arguments": arguments.to_string()
-                }
-            }]}),
-            Some("tool_calls")
-        )
+    let body = completed(
+        json!([{
+            "type": "function_call",
+            "call_id": "call_1",
+            "name": "test__echo",
+            "arguments": arguments.to_string()
+        }]),
+        None,
     );
     let parameters = json!({
         "type": "object",
@@ -536,19 +528,13 @@ fn tool_schemas_and_arguments_pass_through_unmodified() {
     request.tools[0].parameters = parameters.clone();
     collect(provider.stream(request).unwrap()).unwrap();
     let captured = server.request.recv_timeout(Duration::from_secs(2)).unwrap();
-    let function = &captured.body["tools"][0]["function"];
-    assert!(function.get("strict").is_none());
-    assert_eq!(function["parameters"], parameters);
+    let tool = &captured.body["tools"][0];
+    assert!(tool.get("strict").is_none());
+    assert_eq!(tool["parameters"], parameters);
 }
 
 #[test]
 fn invalid_streams_fail_terminally_without_completed_calls() {
-    let calls = |calls: Value, finish: &str| {
-        format!(
-            "{}data: [DONE]\n\n",
-            event(json!({ "tool_calls": calls }), Some(finish))
-        )
-    };
     let invalid_response = ModelErrorClass::InvalidResponse;
     let cases = [
         (
@@ -557,95 +543,74 @@ fn invalid_streams_fail_terminally_without_completed_calls() {
             invalid_response,
         ),
         (
-            "done without finish",
+            "done without completed",
             "data: [DONE]\n\n".into(),
             invalid_response,
         ),
         (
-            "non-string content",
-            event(json!({"content": 7}), Some("stop")),
-            invalid_response,
-        ),
-        (
-            "EOF without finish",
-            event(json!({"content": "partial"}), None),
-            invalid_response,
-        ),
-        (
-            "provider error",
-            "data: {\"error\":{\"message\":\"do not echo provider secrets\"}}\n\n".into(),
-            ModelErrorClass::Provider,
-        ),
-        (
-            "incomplete arguments",
-            calls(
-                json!([{"index": 0, "id": "c", "function": {"name": "echo", "arguments": "{\"a\":"}}]),
-                "tool_calls",
+            "non-string delta",
+            sse_event(
+                "response.output_text.delta",
+                json!({"type": "response.output_text.delta", "delta": 7}),
             ),
             invalid_response,
         ),
         (
-            "tool_calls finish without calls",
-            format!("{}data: [DONE]\n\n", event(json!({}), Some("tool_calls"))),
+            "EOF without completed",
+            text_delta("partial"),
             invalid_response,
         ),
         (
-            "non-contiguous call index",
-            calls(
-                json!([{"index": 2, "id": "c", "function": {"name": "echo", "arguments": "{}"}}]),
-                "tool_calls",
+            "provider error",
+            sse_event(
+                "error",
+                json!({"type": "error", "error": {"message": "do not echo provider secrets"}}),
+            ),
+            ModelErrorClass::Provider,
+        ),
+        (
+            "response failed",
+            sse_event(
+                "response.failed",
+                json!({"type": "response.failed", "response": {"error": {"message": "do not echo"}}}),
+            ),
+            ModelErrorClass::Provider,
+        ),
+        (
+            "incomplete arguments",
+            completed(
+                json!([{"type": "function_call", "call_id": "c", "name": "echo", "arguments": "{\"a\":"}]),
+                None,
             ),
             invalid_response,
         ),
         (
             "duplicate call IDs",
-            calls(
+            completed(
                 json!([
-                    {"index": 0, "id": "same", "function": {"name": "a", "arguments": "{}"}},
-                    {"index": 1, "id": "same", "function": {"name": "b", "arguments": "{}"}}
+                    {"type": "function_call", "call_id": "same", "name": "a", "arguments": "{}"},
+                    {"type": "function_call", "call_id": "same", "name": "b", "arguments": "{}"}
                 ]),
-                "tool_calls",
+                None,
             ),
             invalid_response,
         ),
         (
             "non-object arguments",
-            calls(
-                json!([{"index": 0, "id": "c", "function": {"name": "echo", "arguments": "[]"}}]),
-                "tool_calls",
-            ),
-            invalid_response,
-        ),
-        (
-            "calls with length finish",
-            calls(
-                json!([{"index": 0, "id": "c", "function": {"name": "echo", "arguments": "{}"}}]),
-                "length",
-            ),
-            invalid_response,
-        ),
-        (
-            "content after finish",
-            format!(
-                "{}{}",
-                event(json!({}), Some("stop")),
-                event(json!({"content": "late"}), None)
+            completed(
+                json!([{"type": "function_call", "call_id": "c", "name": "echo", "arguments": "[]"}]),
+                None,
             ),
             invalid_response,
         ),
         (
             "unterminated line",
-            "data: {\"choices\": []}".into(),
+            "data: {\"type\": \"response.created\"}".into(),
             invalid_response,
         ),
         (
             "unterminated event",
-            "data: {\"choices\": []}\n".into(),
-            invalid_response,
-        ),
-        (
-            "nonzero choice index",
-            "data: {\"choices\": [{\"index\": 1, \"delta\": {}}]}\n\n".into(),
+            "data: {\"type\": \"response.created\"}\n".into(),
             invalid_response,
         ),
     ];
@@ -684,7 +649,7 @@ fn wrong_content_type_and_invalid_utf8_are_rejected() {
 
 #[test]
 fn multiline_sse_and_finish_without_done_are_supported() {
-    let body = "data: {\"choices\": [\ndata: {\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n";
+    let body = "data: {\"type\":\"response.output_text.delta\",\ndata: \"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n";
     let server = Server::sse(body);
     let (_, response) = collect(server.ollama().stream(request()).unwrap()).unwrap();
     assert_eq!(response.text, "ok");
@@ -991,7 +956,7 @@ fn cancellation_midstream_closes_connection_and_is_terminal() {
     let server = Server::held_open(
         200,
         "text/event-stream",
-        vec![event(json!({"content": "partial"}), None).into_bytes()],
+        vec![text_delta("partial").into_bytes()],
     );
     let req = request();
     let cancellation = req.cancellation.clone();
@@ -1020,7 +985,7 @@ fn dropping_midstream_closes_connection_without_cancelling_parent() {
     let server = Server::held_open(
         200,
         "text/event-stream",
-        vec![event(json!({"content": "partial"}), None).into_bytes()],
+        vec![text_delta("partial").into_bytes()],
     );
     let req = request();
     let cancellation = req.cancellation.clone();
@@ -1056,7 +1021,7 @@ fn total_deadline_includes_streaming_and_provider_limit() {
         let server = Server::held_open(
             200,
             "text/event-stream",
-            vec![event(json!({"content": "partial"}), None).into_bytes()],
+            vec![text_delta("partial").into_bytes()],
         );
         let mut config = server.ollama_config();
         let mut req = request();
@@ -1141,92 +1106,20 @@ fn ollama_sends_no_credentials_or_thinking_control() {
 }
 
 #[test]
-fn ollama_discovers_model_context_window_from_api_show() {
-    let body = serde_json::to_vec(&json!({
-        "model_info": {
-            "qwen3.context_length": 131_072
-        }
-    }))
-    .unwrap();
-    let server = Server::new(200, "application/json", vec![body]);
-    let provider = server.ollama();
-    assert_eq!(
-        provider.model_context_window("qwen3:latest").unwrap(),
-        Some(131_072)
-    );
-    let captured = server.request.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(captured.headers.starts_with("POST /api/show "));
-    assert_eq!(captured.body["model"], "qwen3:latest");
-
-    // Explicit `num_ctx` in `parameters` overrides `model_info`.
-    let body_with_num_ctx = serde_json::to_vec(&json!({
-        "parameters": "temperature 0.7\nnum_ctx 32768\n",
-        "model_info": {
-            "qwen3.context_length": 131_072
-        }
-    }))
-    .unwrap();
-    let server2 = Server::new(200, "application/json", vec![body_with_num_ctx]);
-    assert_eq!(
-        server2
-            .ollama()
-            .model_context_window("qwen3:latest")
-            .unwrap(),
-        Some(32_768)
-    );
-}
-
-#[test]
-fn openai_sends_no_reasoning_fields() {
-    let body = sent_body_openai(|_| {}, tool_loop_request("ignored"));
-    assert!(body["messages"][1].get("reasoning").is_none());
-    assert!(body["messages"][1].get("reasoning_content").is_none());
-    assert!(body.get("thinking").is_none());
-    assert_eq!(body["stream"], true);
-}
-
-#[test]
-fn openai_uses_max_completion_tokens() {
+fn all_adapters_use_stateless_responses_api_and_max_output_tokens() {
     let mut req = request();
     req.generation.max_output_tokens = Some(10);
-    let body = sent_body_openai(|_| {}, req);
-    assert_eq!(body["max_completion_tokens"], 10);
-    assert!(body.get("max_tokens").is_none());
-}
-
-#[test]
-fn deepseek_disables_thinking_and_does_not_replay_reasoning() {
-    let body = sent_body_deepseek(|_| {}, tool_loop_request("worked it out"));
-    assert_eq!(body["thinking"]["type"], "disabled");
-    assert!(body["messages"][1].get("reasoning_content").is_none());
-
-    let mut req = request();
-    req.messages = vec![Message::Assistant {
-        text: "plain".into(),
-        reasoning: "unused".into(),
-        tool_calls: vec![],
-    }];
-    let body = sent_body_deepseek(|_| {}, req);
-    assert!(body["messages"][0].get("reasoning_content").is_none());
-}
-
-#[test]
-fn ollama_replays_only_reasoning_that_exists() {
-    let body = sent_body(|_| {}, tool_loop_request("considered"));
-    assert_eq!(body["messages"][1]["reasoning"], "considered");
-
-    let body = sent_body(|_| {}, tool_loop_request(""));
-    assert!(body["messages"][1].get("reasoning").is_none());
-}
-
-#[test]
-fn adapters_report_the_replay_they_need() {
-    let deepseek = DeepSeekProvider::new(DeepSeekConfig::new("test-secret")).unwrap();
-    assert_eq!(deepseek.reasoning_replay(), ReasoningReplay::Never);
-    let ollama = OllamaProvider::new(OllamaConfig::default()).unwrap();
-    assert_eq!(ollama.reasoning_replay(), ReasoningReplay::Optional);
-    let openai = OpenAiProvider::new(OpenAiConfig::new("test-secret")).unwrap();
-    assert_eq!(openai.reasoning_replay(), ReasoningReplay::Never);
+    for body in [
+        sent_body(|_| {}, req.clone()),
+        sent_body_deepseek(|_| {}, req.clone()),
+        sent_body_openai(|_| {}, req),
+    ] {
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["store"], false);
+        assert_eq!(body["max_output_tokens"], 10);
+        assert!(body.get("max_tokens").is_none());
+        assert!(body.get("max_completion_tokens").is_none());
+    }
 }
 
 #[test]
@@ -1237,56 +1130,6 @@ fn adapters_report_their_own_ids() {
     assert_eq!(ollama.id(), "ollama");
     let openai = OpenAiProvider::new(OpenAiConfig::new("test-secret")).unwrap();
     assert_eq!(openai.id(), "openai");
-}
-
-#[test]
-fn deepseek_reasoning_content_is_parsed_as_reasoning() {
-    let server = Server::sse(format!(
-        "{}data: [DONE]\n\n",
-        event(
-            json!({"content": "ok", "reasoning_content": "think", "reasoning": "ignored"}),
-            Some("stop")
-        )
-    ));
-    let (events, response) = collect(server.deepseek().stream(request()).unwrap()).unwrap();
-    assert_eq!(response.reasoning, "think");
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, ModelEvent::ReasoningDelta(text) if text == "think"))
-    );
-}
-
-#[test]
-fn ollama_reasoning_is_parsed_as_reasoning() {
-    let server = Server::sse(format!(
-        "{}data: [DONE]\n\n",
-        event(
-            json!({"content": "ok", "reasoning": "think", "reasoning_content": "ignored"}),
-            Some("stop")
-        )
-    ));
-    let (_, response) = collect(server.ollama().stream(request()).unwrap()).unwrap();
-    assert_eq!(response.reasoning, "think");
-}
-
-#[test]
-fn openai_reasoning_output_is_ignored() {
-    let server = Server::sse(format!(
-        "{}data: [DONE]\n\n",
-        event(
-            json!({"content": "ok", "reasoning": "hidden"}),
-            Some("stop")
-        )
-    ));
-    let (events, response) = collect(server.openai().stream(request()).unwrap()).unwrap();
-    assert_eq!(response.text, "ok");
-    assert!(response.reasoning.is_empty());
-    assert!(
-        !events
-            .iter()
-            .any(|event| matches!(event, ModelEvent::ReasoningDelta(_)))
-    );
 }
 
 #[test]
@@ -1376,9 +1219,7 @@ fn live(provider: Arc<dyn ModelProvider>, model: &str) {
     let mut req = request();
     req.model = model.into();
     req.timeout = Duration::from_secs(60);
-    req.messages = vec![Message::User {
-        text: "Reply with a short greeting.".into(),
-    }];
+    req.input = vec![InputItem::user("Reply with a short greeting.")];
     req.tools.clear();
     let (_, response) = collect(provider.stream(req).unwrap()).unwrap();
     assert!(!response.text.trim().is_empty());
@@ -1425,40 +1266,6 @@ fn live_ollama() {
 }
 
 #[test]
-#[ignore = "requires a running local Ollama and a thinking OLLAMA_MODEL"]
-fn live_ollama_reasoning_replay() {
-    let model = std::env::var("OLLAMA_MODEL").expect("OLLAMA_MODEL");
-    let provider = OllamaProvider::new(ollama_config_from_environment()).unwrap();
-    let mut req = request();
-    req.model = model.clone();
-    req.timeout = Duration::from_secs(120);
-    req.messages = vec![Message::User {
-        text: "Call the test__echo tool once.".into(),
-    }];
-
-    let (_, first) = collect(provider.stream(req.clone()).unwrap()).unwrap();
-    assert!(!first.reasoning.is_empty(), "the model should think");
-    let call = first.tool_calls.first().expect("a tool call").clone();
-
-    let input_tokens = |reasoning: String| {
-        let mut req = req.clone();
-        req.messages.push(tool_loop_assistant(&call.id, &reasoning));
-        req.messages.push(Message::Tool {
-            call_id: call.id.clone(),
-            result: json!({"ok": true}),
-        });
-        let (_, response) = collect(provider.stream(req).unwrap()).unwrap();
-        response.usage.unwrap().input_tokens
-    };
-    let with_reasoning = input_tokens(first.reasoning);
-    let without_reasoning = input_tokens(String::new());
-    assert!(
-        with_reasoning > without_reasoning,
-        "Ollama should add replayed reasoning to the prompt"
-    );
-}
-
-#[test]
 fn streams_first_chunk_before_second_chunk_is_sent() {
     use combob_agent::agent::{AgentLimits, SessionConfig, TurnRequest};
     use combob_agent::event::{Delivery, Detail, EventData, Scope, SubscriptionSpec, Topic};
@@ -1476,7 +1283,7 @@ fn streams_first_chunk_before_second_chunk_is_sent() {
         let _ = socket.read(&mut buf);
         let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
         socket.write_all(headers.as_bytes()).unwrap();
-        let chunk1 = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n";
+        let chunk1 = b"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"hello\"}\n\n";
         socket
             .write_all(format!("{:x}\r\n", chunk1.len()).as_bytes())
             .unwrap();
@@ -1486,7 +1293,7 @@ fn streams_first_chunk_before_second_chunk_is_sent() {
 
         release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        let chunk2 = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\" world\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        let chunk2 = b"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\" world\"}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n";
         socket
             .write_all(format!("{:x}\r\n", chunk2.len()).as_bytes())
             .unwrap();

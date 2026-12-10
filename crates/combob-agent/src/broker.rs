@@ -1304,6 +1304,7 @@ pub(crate) fn request_ordinal(request_id: &str) -> Option<u64> {
 /// lifecycle event has no earlier publication or an unreadable payload.
 /// The effect of one event on a request record: its index in publication order and the status it
 /// had before, or `None` when the event published the request.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RequestUpdate {
     pub index: usize,
@@ -1325,10 +1326,6 @@ impl RequestReplay {
             records: Vec::new(),
             positions: BTreeMap::new(),
         }
-    }
-
-    pub fn records(&self) -> &[RequestRecord] {
-        &self.records
     }
 
     pub fn into_records(self) -> Vec<RequestRecord> {

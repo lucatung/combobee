@@ -26,10 +26,6 @@ request_timeout_secs = 120
 # turn_timeout_secs = 300
 # Timeout for waiting on a host capability request in seconds.
 host_request_timeout_secs = 120
-# Percentage (1..=100) of effective input budget at which rolling compaction triggers.
-compaction_threshold_percent = 75
-# Output token headroom reserved from context_window when sizing input context.
-reserved_output_tokens = 8192
 # Automatic retries for transient provider errors (rate limits, 5xx, network).
 max_provider_retries = 2
 # Optional extra instructions appended to the system prompt for every session.
@@ -40,8 +36,6 @@ base_url = "http://localhost:11434/v1"
 timeout_secs = 120
 max_response_bytes = 4194304
 # default_model = ""
-# Context window fallback when Ollama's /api/show does not report one.
-# context_window = 32768
 
 [providers.deepseek]
 base_url = "https://api.deepseek.com"
@@ -49,7 +43,6 @@ api_key_env = "DEEPSEEK_API_KEY"
 timeout_secs = 120
 max_response_bytes = 4194304
 # default_model = ""
-# context_window = 128000
 
 [providers.openai]
 base_url = "https://api.openai.com/v1"
@@ -57,12 +50,10 @@ api_key_env = "OPENAI_API_KEY"
 timeout_secs = 120
 max_response_bytes = 4194304
 # default_model = ""
-# context_window = 128000
 
 # Per-model overrides keyed by exact model ID or `*` wildcard pattern.
 # Exact matches take precedence over wildcards; longer wildcard patterns win over shorter ones.
 #
 # [models."example-model*"]
-# context_window = 262144
 # max_output_tokens = 16384
 # temperature = 0.2

@@ -1,12 +1,11 @@
-//! OpenAI's Chat Completions API.
+//! OpenAI's Responses API.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
     DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT, Endpoint, HttpClient, ModelError, ModelProvider,
-    ModelRequest, ModelStream, ProviderStatus, ReasoningReplay, Replay, bearer_header,
-    chat_completions_body, default_dependencies,
+    ModelRequest, ModelStream, ProviderStatus, bearer_header, default_dependencies, responses_body,
 };
 use crate::time::{Clock, SystemClock};
 
@@ -17,8 +16,8 @@ use crate::time::{Clock, SystemClock};
 pub struct OpenAiConfig {
     /// Sent as a bearer `Authorization` header. Must not be blank.
     pub api_key: String,
-    /// Root URL including the API prefix, but not `chat/completions` or `models`. It must be
-    /// HTTP(S) without credentials, query, or fragment.
+    /// Root URL including the API prefix, but not `responses` or `models`. It must be HTTP(S)
+    /// without credentials, query, or fragment.
     pub base_url: String,
     /// Upper bound for a whole stream, which the request's own timeout can only shorten, and for
     /// each `models` or `check` call. It must be positive.
@@ -50,18 +49,16 @@ impl OpenAiConfig {
     }
 }
 
-/// A [`ModelProvider`] for OpenAI's Chat Completions API.
+/// A [`ModelProvider`] for OpenAI's stateless Responses API (`POST /responses` with `store: false`).
 ///
 /// Construction validates the settings without touching the network; `models` and `check` block
-/// the calling thread, and streams are driven by ComboBee's event loop. OpenAI does not return
-/// chain-of-thought, so reasoning is neither read nor replayed. The model list comes from
-/// `/v1/models`, which also includes models that do not serve Chat Completions; hosts should let
+/// the calling thread, and streams are driven by ComboBee's event loop. The model list comes from
+/// `/v1/models`, which also includes models that do not serve the Responses API; hosts should let
 /// users choose instead of taking the first entry.
 ///
-/// Requests use `max_completion_tokens`. OpenAI's reasoning models may reject a non-default
-/// `temperature`, and they prefer `developer` messages over the `system` messages this adapter
-/// sends for all providers. Hosts that target those models should leave
-/// [`GenerationSettings::temperature`](crate::model::GenerationSettings::temperature) unset.
+/// OpenAI's reasoning models may reject a non-default `temperature`. Hosts targeting those models
+/// should leave [`GenerationSettings::temperature`](crate::model::GenerationSettings::temperature)
+/// unset.
 pub struct OpenAiProvider {
     endpoint: Endpoint,
     auth: String,
@@ -121,14 +118,9 @@ impl ModelProvider for OpenAiProvider {
     }
 
     fn stream(&self, request: ModelRequest) -> Result<Box<dyn ModelStream>, ModelError> {
-        let body = chat_completions_body(&request, Replay::NONE, "max_completion_tokens")?;
-        // OpenAI exposes no reasoning field, so nothing is captured or replayed.
+        let body = responses_body(&request)?;
         self.endpoint
-            .chat_stream(request, body, self.headers(), Replay::NONE)
-    }
-
-    fn reasoning_replay(&self) -> ReasoningReplay {
-        ReasoningReplay::Never
+            .responses_stream(request, body, self.headers())
     }
 
     fn models(&self) -> Result<Option<Vec<String>>, ModelError> {

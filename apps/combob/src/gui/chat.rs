@@ -63,9 +63,6 @@ impl Chat {
     /// change starts its own request.
     pub fn load_models(&mut self) {
         self.host.load_models(self.provider);
-        if !self.model.is_empty() {
-            self.host.discover_context(self.provider, &self.model);
-        }
     }
 
     /// Applies everything that happened since the last frame: finished turns and checks, then
@@ -285,12 +282,7 @@ impl Chat {
                                     });
                                 }
                                 for model in &self.host.models {
-                                    if ui
-                                        .selectable_value(&mut self.model, model.clone(), model)
-                                        .changed()
-                                    {
-                                        self.host.discover_context(self.provider, &self.model);
-                                    }
+                                    ui.selectable_value(&mut self.model, model.clone(), model);
                                 }
                             });
                     });

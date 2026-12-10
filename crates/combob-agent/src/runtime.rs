@@ -13,10 +13,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use crate::agent::{AgentEngine, Conversation, SessionConfig, TurnHandle, TurnRequest};
 use crate::broker::{
     Broker, CancelReason, HostReport, ReportError, RequestKey, RequestLimits, RequestRecord,
-    request_ordinal,
+    RequestReplay, request_ordinal,
 };
 use crate::capability::{CapabilityDescriptor, Catalogue, CatalogueSnapshot, SharedCatalogue};
-use crate::context::{ProjectionState, SessionProjection};
 use crate::event::{
     EventError, EventHub, RetainedHistory, RetentionSpec, Scope, Snapshot, SnapshotState,
     Subscription, SubscriptionSpec, Topic,
@@ -382,11 +381,10 @@ pub struct RuntimeSnapshot {
     pub conversations: Vec<Conversation>,
 }
 
-/// One coherent inspection of canonical session history, including replayed memory and requests.
+/// One coherent inspection of canonical session history, including replayed requests.
 #[derive(Debug)]
 pub struct SessionInspection {
     pub history: SessionHistory,
-    pub projection: SessionProjection,
     pub requests: Vec<RequestRecord>,
 }
 
@@ -476,27 +474,16 @@ impl Inspector {
         self.journal.history(session_id, from_sequence)
     }
 
-    /// Rebuilds memory and all request records from the same in-memory history snapshot.
+    /// Rebuilds all request records from the same in-memory history snapshot.
     ///
-    /// Capability context policies come from the current catalogue, so a capability that is no
-    /// longer registered is projected with the `Detailed` context policy. Fails with
-    /// [`SessionError::NotFound`] for an unknown or closed session, or
+    /// Fails with [`SessionError::NotFound`] for an unknown or closed session, or
     /// [`SessionError::InvalidHistory`] if the history cannot be replayed.
     pub fn inspect_session(&self, session_id: &str) -> Result<SessionInspection, SessionError> {
-        // One shared read feeds both the projection and the request replay, so they agree.
         let events = self.journal.shared_history(session_id, 1)?;
-        let policies = self
-            .capabilities
-            .snapshot()
-            .catalogue
-            .descriptors()
-            .map(|descriptor| (descriptor.id.clone(), descriptor.context_policy))
-            .collect();
-        let mut state = ProjectionState::new(session_id);
+        let mut replay = RequestReplay::new(session_id);
         for event in &events {
-            state.apply(event, &policies)?;
+            replay.apply(event)?;
         }
-        let (projection, requests) = state.into_parts();
         Ok(SessionInspection {
             history: SessionHistory {
                 events: events
@@ -504,8 +491,7 @@ impl Inspector {
                     .map(|event| SessionEvent::clone(event))
                     .collect(),
             },
-            projection,
-            requests,
+            requests: replay.into_records(),
         })
     }
 

@@ -6,7 +6,7 @@
 //! the schema and the parsing cannot drift apart. Nodes are referred to by the numeric identifier
 //! the workflow assigned.
 
-use combob_agent::capability::{CapabilityDescriptor, CapabilityError, Catalogue, ContextPolicy};
+use combob_agent::capability::{CapabilityDescriptor, CapabilityError, Catalogue};
 use combob_agent::schema::{JsonSchema, SchemaError, schema_for, schemars};
 use combob_workflow::operator::operators;
 use serde::Deserialize;
@@ -126,7 +126,6 @@ pub fn descriptors() -> Result<Vec<CapabilityDescriptor>, SchemaError> {
                  node's id as {{\"node\": id}}. {GRAPH_OUTPUT}"
             ),
             input_schema: add_node,
-            context_policy: ContextPolicy::LatestState,
             ..CapabilityDescriptor::default()
         },
         CapabilityDescriptor {
@@ -136,7 +135,6 @@ pub fn descriptors() -> Result<Vec<CapabilityDescriptor>, SchemaError> {
                 "Remove a node and every connection that starts or ends at it. {GRAPH_OUTPUT}"
             ),
             input_schema: schema_for::<NodeInput>()?,
-            context_policy: ContextPolicy::LatestState,
             ..CapabilityDescriptor::default()
         },
         CapabilityDescriptor {
@@ -148,7 +146,6 @@ pub fn descriptors() -> Result<Vec<CapabilityDescriptor>, SchemaError> {
                  rejected. {GRAPH_OUTPUT}"
             ),
             input_schema: schema_for::<ConnectInput>()?,
-            context_policy: ContextPolicy::LatestState,
             ..CapabilityDescriptor::default()
         },
         CapabilityDescriptor {
@@ -156,7 +153,6 @@ pub fn descriptors() -> Result<Vec<CapabilityDescriptor>, SchemaError> {
             version: "1".into(),
             description: format!("Remove the connection to an input port. {GRAPH_OUTPUT}"),
             input_schema: schema_for::<DisconnectInput>()?,
-            context_policy: ContextPolicy::LatestState,
             ..CapabilityDescriptor::default()
         },
         CapabilityDescriptor {
@@ -168,7 +164,6 @@ pub fn descriptors() -> Result<Vec<CapabilityDescriptor>, SchemaError> {
                  value is checked against the parameter's range. {GRAPH_OUTPUT}"
             ),
             input_schema: schema_for::<SetParamInput>()?,
-            context_policy: ContextPolicy::LatestState,
             ..CapabilityDescriptor::default()
         },
         CapabilityDescriptor {
@@ -182,7 +177,6 @@ pub fn descriptors() -> Result<Vec<CapabilityDescriptor>, SchemaError> {
                           maximum, and mean. Rejected while a run or live mode is active."
                 .into(),
             input_schema: schema_for::<NoInput>()?,
-            context_policy: ContextPolicy::LatestState,
             ..CapabilityDescriptor::default()
         },
     ])

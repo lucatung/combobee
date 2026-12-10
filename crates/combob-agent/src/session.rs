@@ -80,10 +80,6 @@ pub enum SessionEventType {
     CapabilityRequestTimedOut,
     /// The host reported that it cannot tell what happened to a request.
     CapabilityRequestIndeterminate,
-    /// Reserved for context compaction; the runtime does not currently record it.
-    ContextCompacted,
-    /// The context for one model call was built; records what it included.
-    ContextManifestCreated,
 }
 
 impl SessionEventType {
@@ -397,8 +393,4 @@ impl SessionJournal {
 /// its event without a lookup.
 pub(crate) fn event_id_for(sequence: u64) -> String {
     format!("event_{sequence}")
-}
-
-pub(crate) fn sequence_of_event_id(event_id: &str) -> Option<u64> {
-    event_id.strip_prefix("event_")?.parse().ok()
 }

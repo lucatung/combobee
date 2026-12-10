@@ -9,7 +9,6 @@
 //! session shuts the previous runtime down and discards its history. The workflow survives session
 //! switches, and nothing is written to disk.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
@@ -151,7 +150,6 @@ enum Completion {
     Turn(String, Result<TurnStatus, (TurnStatus, String)>),
     Check(String, Result<Option<ProviderStatus>, String>),
     Models(u64, ProviderChoice, Result<Option<Vec<String>>, String>),
-    ContextWindow(ProviderChoice, String, usize),
 }
 
 /// Owns the session and provider state for the chat panel.
@@ -166,8 +164,6 @@ pub struct AgentHost {
     receiver: mpsc::Receiver<Completion>,
     /// Loaded application configuration.
     config: Arc<AppConfig>,
-    /// Context windows discovered from providers at runtime (e.g. Ollama `/api/show`).
-    discovered_context: HashMap<(ProviderChoice, String), usize>,
     /// ID of the open session, which belongs to the runtime currently held.
     pub session: Option<String>,
     /// The latest turn outcome or error, shown under the composer.
@@ -245,7 +241,6 @@ impl AgentHost {
             sender,
             receiver,
             config,
-            discovered_context: HashMap::new(),
             session: None,
             status: None,
             provider_status: LocalizedText::new(
@@ -274,34 +269,6 @@ impl AgentHost {
         let config = Arc::new(config);
         self.config = config.clone();
         self.loader = Arc::new(move |choice| config.build_provider(choice));
-    }
-
-    /// Queries the provider for `model`'s context window on the blocking pool (for providers that
-    /// support runtime discovery, such as Ollama) and caches the result for the next connect.
-    pub fn discover_context(&self, choice: ProviderChoice, model: &str) {
-        let model = model.trim();
-        if model.is_empty()
-            || self
-                .discovered_context
-                .contains_key(&(choice, model.to_owned()))
-        {
-            return;
-        }
-        let sender = self.sender.clone();
-        let wake = self.wake.clone();
-        let loader = self.loader.clone();
-        let model = model.to_owned();
-        self.executor.spawn_blocking(move || {
-            if let Ok(provider) = loader(choice)
-                && let Ok(Some(context_window)) = provider.model_context_window(&model)
-            {
-                publish(
-                    &sender,
-                    &wake,
-                    Completion::ContextWindow(choice, model, context_window),
-                );
-            }
-        });
     }
 
     /// Asks `choice`'s provider for its model list on the blocking pool. The result arrives
@@ -434,8 +401,7 @@ impl AgentHost {
     }
 
     /// Like [`AgentHost::connect`], but builds the provider with the host's [`ModelLoader`] and
-    /// applies the resolved configuration (including any discovered context window) for
-    /// `(choice, model)`.
+    /// applies the resolved configuration for `(choice, model)`.
     pub fn connect_environment(
         &mut self,
         choice: ProviderChoice,
@@ -446,11 +412,7 @@ impl AgentHost {
             return Err("Choose a model before connecting".into());
         }
         let provider = (self.loader)(choice)?;
-        let discovered = self
-            .discovered_context
-            .get(&(choice, model.to_owned()))
-            .copied();
-        let (limits, generation) = self.config.resolve_session(choice, model, discovered);
+        let (limits, generation) = self.config.resolve_session(choice, model);
         self.connect_with_settings(provider, model.to_owned(), limits, generation)
     }
 
@@ -538,10 +500,6 @@ impl AgentHost {
                 Completion::Check(session, result) if self.session.as_ref() == Some(&session) => {
                     self.checking = false;
                     self.provider_status = provider_status_text(result);
-                }
-                Completion::ContextWindow(choice, model, context_window) => {
-                    self.discovered_context
-                        .insert((choice, model), context_window);
                 }
                 Completion::Models(request, choice, result)
                     if self.models_request == request && self.models_for == Some(choice) =>

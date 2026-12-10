@@ -1,25 +1,20 @@
 mod common;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use combob_agent::agent::{SessionConfig, ToolCatalogue, TurnHandle, TurnOutcome, TurnStatus};
-use combob_agent::broker::{
-    CancelReason, HostError, HostReport, Progress, RequestKey, RequestStatus,
-};
+use combob_agent::broker::{CancelReason, HostError, HostReport, RequestKey, RequestStatus};
 use combob_agent::cancellation::Cancellation;
-use combob_agent::capability::{Catalogue, ContextPolicy};
-use combob_agent::context::{EventQuery, SessionProjection};
 use combob_agent::event::{Delivery, Detail, EventData, RetentionSpec, Scope, Topic};
 use combob_agent::model::{
-    Message, ModelError, ModelErrorClass, ModelEvent, ModelProvider, ModelRequest, ModelResponse,
-    ModelStream, ProviderStatus, ReasoningReplay, Script, ScriptedProvider, ToolCall, Usage,
+    InputItem, ModelError, ModelErrorClass, ModelEvent, ModelProvider, ModelRequest, ModelResponse,
+    ModelStream, ProviderStatus, Script, ScriptedProvider, ToolCall, Usage,
 };
 use combob_agent::queue::HostEvent;
 use combob_agent::runtime::Runtime;
-use combob_agent::session::SessionEventType;
 use serde_json::{Value as Json, json};
 
 use common::{
@@ -44,10 +39,10 @@ fn next_request(runtime: &Runtime) -> combob_agent::broker::CapabilityRequest {
 }
 
 fn last_tool_result(request: &ModelRequest) -> Json {
-    let Some(Message::Tool { result, .. }) = request.messages.last() else {
-        panic!("tool result expected");
+    let Some(InputItem::FunctionCallOutput { output, .. }) = request.input.last() else {
+        panic!("tool result expected, got {:?}", request.input.last());
     };
-    result.clone()
+    serde_json::from_str(output).expect("tool result JSON")
 }
 
 fn tool_names(request: &ModelRequest) -> Vec<String> {
@@ -122,12 +117,12 @@ fn streaming_reply_updates_partial_transcript_and_authoritative_final() {
             ModelEvent::Finished(ModelResponse {
                 text: "hello!".into(),
                 reasoning: "checked".into(),
-                finish_reason: "stop".into(),
+                finish_reason: "completed".into(),
                 usage: Some(Usage {
                     input_tokens: 10,
                     output_tokens: 3,
                 }),
-                tool_calls: vec![],
+                ..ModelResponse::default()
             }),
         ]),
         release: release.clone(),
@@ -190,12 +185,10 @@ fn the_model_request_includes_instructions_and_tools() {
     let session_id = create_session(&runtime, config(provider.clone()));
     run_turn(&runtime, &session_id, "hello");
     let requests = provider.requests().unwrap();
-    let Message::System { text } = &requests[0].messages[0] else {
-        panic!("system message")
-    };
-    assert!(text.contains(HOST_INSTRUCTIONS));
-    assert!(text.contains(SESSION_INSTRUCTIONS));
+    assert!(requests[0].instructions.contains(HOST_INSTRUCTIONS));
+    assert!(requests[0].instructions.contains(SESSION_INSTRUCTIONS));
     assert!(tool_names(&requests[0]).contains(&"test__echo".to_owned()));
+    assert!(tool_names(&requests[0]).contains(&"manage_context".to_owned()));
     assert_eq!(
         runtime.check_provider(&session_id).unwrap(),
         Some(ProviderStatus::Ready)
@@ -217,16 +210,15 @@ fn instructions_are_sent_on_every_model_call_of_every_turn() {
     let requests = provider.requests().unwrap();
     assert_eq!(requests.len(), 3);
     for request in &requests {
-        let Message::System { text } = &request.messages[0] else {
-            panic!("system message expected");
-        };
         assert!(
-            text.contains(HOST_INSTRUCTIONS),
-            "host instructions missing: {text}"
+            request.instructions.contains(HOST_INSTRUCTIONS),
+            "host instructions missing: {}",
+            request.instructions
         );
         assert!(
-            text.contains(SESSION_INSTRUCTIONS),
-            "session instructions missing: {text}"
+            request.instructions.contains(SESSION_INSTRUCTIONS),
+            "session instructions missing: {}",
+            request.instructions
         );
     }
 }
@@ -278,91 +270,56 @@ fn tool_calls_publish_requests_and_return_host_outcomes() {
     assert_eq!(card.state, "completed");
 }
 
-/// A scripted provider that declares how much reasoning it wants replayed.
-struct ReplayingProvider {
-    scripted: ScriptedProvider,
-    replay: ReasoningReplay,
-}
-
-impl ModelProvider for ReplayingProvider {
-    fn id(&self) -> &str {
-        "replaying"
-    }
-
-    fn stream(&self, request: ModelRequest) -> Result<Box<dyn ModelStream>, ModelError> {
-        self.scripted.stream(request)
-    }
-
-    fn reasoning_replay(&self) -> ReasoningReplay {
-        self.replay
-    }
-}
-
-fn thinking(mut script: Script, reasoning: &str) -> Script {
+fn with_reasoning_item(mut script: Script, id: &str) -> Script {
     let Some(Ok(ModelEvent::Finished(response))) = script.events.last_mut() else {
         panic!("a finished response is expected");
     };
-    response.reasoning = reasoning.into();
+    let mut fields = serde_json::Map::new();
+    fields.insert("id".into(), json!(id));
+    fields.insert("encrypted_content".into(), json!("opaque"));
+    response
+        .reasoning_items
+        .push(InputItem::Reasoning { fields });
     script
 }
 
-fn replayed_requests(replay: ReasoningReplay) -> (Vec<ModelRequest>, String) {
+#[test]
+fn reasoning_items_are_preserved_in_transcript_without_entering_journal() {
     let (runtime, _) = app();
-    let provider = Arc::new(ReplayingProvider {
-        scripted: ScriptedProvider::new([
-            thinking(echo(json!({"text": "first"})), "first thoughts"),
-            thinking(reply("done"), "closing thoughts"),
-            reply("second answer"),
-        ]),
-        replay,
-    });
+    let provider = Arc::new(ScriptedProvider::new([
+        with_reasoning_item(echo(json!({"text": "first"})), "rs_1"),
+        with_reasoning_item(reply("done"), "rs_2"),
+        reply("second answer"),
+    ]));
     let session_id = create_session(&runtime, config(provider.clone()));
     run_turn(&runtime, &session_id, "echo");
     run_turn(&runtime, &session_id, "again");
-    let history = runtime
-        .inspector()
-        .session_history(&session_id, 1)
-        .unwrap()
-        .events;
-    (
-        provider.scripted.requests().unwrap(),
-        serde_json::to_string(&history).unwrap(),
-    )
-}
 
-fn assistant_reasoning(request: &ModelRequest) -> Vec<&str> {
-    request
-        .messages
-        .iter()
-        .filter_map(|message| match message {
-            Message::Assistant { reasoning, .. } => Some(reasoning.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn reasoning_is_replayed_within_a_turn_only_when_the_provider_wants_it() {
-    for replay in [ReasoningReplay::Optional, ReasoningReplay::Required] {
-        let (requests, history) = replayed_requests(replay);
-        assert!(assistant_reasoning(&requests[0]).is_empty());
-        assert_eq!(assistant_reasoning(&requests[1]), ["first thoughts"]);
-        // Earlier turns are rebuilt from the session log, which never holds reasoning.
-        assert!(
-            assistant_reasoning(&requests[2])
-                .iter()
-                .all(|r| r.is_empty())
-        );
-        assert!(!history.contains("first thoughts"));
-        assert!(!history.contains("closing thoughts"));
-    }
-
-    let (requests, _) = replayed_requests(ReasoningReplay::Never);
-    assert!(
-        requests
+    let requests = provider.requests().unwrap();
+    fn reasoning_ids(request: &ModelRequest) -> Vec<&str> {
+        request
+            .input
             .iter()
-            .all(|request| assistant_reasoning(request).iter().all(|r| r.is_empty()))
-    );
+            .filter_map(|item| match item {
+                InputItem::Reasoning { fields } => fields.get("id").and_then(Json::as_str),
+                _ => None,
+            })
+            .collect()
+    }
+    assert!(reasoning_ids(&requests[0]).is_empty());
+    assert_eq!(reasoning_ids(&requests[1]), ["rs_1"]);
+    assert_eq!(reasoning_ids(&requests[2]), ["rs_1", "rs_2"]);
+
+    let history = serde_json::to_string(
+        &runtime
+            .inspector()
+            .session_history(&session_id, 1)
+            .unwrap()
+            .events,
+    )
+    .unwrap();
+    assert!(!history.contains("rs_1"));
+    assert!(!history.contains("rs_2"));
 }
 
 #[test]
@@ -485,9 +442,10 @@ fn invalid_provider_responses_are_repaired_and_text_is_streamed() {
             )
     );
     let requests = provider.requests().unwrap();
-    assert!(
-        matches!(requests[1].messages.last().unwrap(), Message::User { text } if text.contains("Repair"))
-    );
+    assert!(matches!(
+        requests[1].input.last().unwrap(),
+        InputItem::Message { role, content } if role == "user" && content.contains("Repair")
+    ));
 }
 
 #[test]
@@ -764,10 +722,11 @@ fn outstanding_requests_are_listed_in_context_and_by_action() {
     let outcome = run_turn(&runtime, &session_id, "status?");
     assert_eq!(outcome.text, "still pending");
     let requests = provider.requests().unwrap();
-    let Message::System { text } = &requests[1].messages[0] else {
-        panic!("system")
-    };
-    assert!(text.contains("request_1"));
+    // The cancelled turn paired its unanswered tool call with a cancelled output before turn 2.
+    assert!(requests[1].input.iter().any(|item| matches!(
+        item,
+        InputItem::FunctionCallOutput { output, .. } if output.contains("cancelled")
+    )));
     let result = last_tool_result(&requests[2]);
     assert_eq!(result["requests"][0]["request_id"], "request_1");
     assert_eq!(result["requests"][0]["status"], "cancel_requested");
@@ -884,677 +843,65 @@ fn a_running_turn_keeps_its_catalogue_when_capabilities_are_replaced() {
 }
 
 #[test]
-fn context_prunes_whole_old_turns_and_rejects_oversized_current_context() {
+fn transcript_carries_turns_verbatim_and_model_can_manage_context() {
     let (runtime, _) = app();
-    let pad = "p".repeat(3_000);
+    let big_payload = "x".repeat(600);
     let provider = Arc::new(ScriptedProvider::new([
-        reply(&format!("one {pad}")),
-        reply(&format!("two {pad}")),
-        reply("three"),
-    ]));
-    let mut configuration = config(provider.clone());
-    configuration.limits.max_context_tokens = 1_400;
-    configuration.limits.reserved_output_tokens = 0;
-    let session_id = create_session(&runtime, configuration);
-    for text in ["first", "second", "third"] {
-        assert_eq!(
-            runtime
-                .start_turn(turn(&session_id, text))
-                .unwrap()
-                .outcome()
-                .unwrap()
-                .status,
-            TurnStatus::Succeeded
-        );
-    }
-    let requests = provider.requests().unwrap();
-    assert!(
-        !requests[2]
-            .messages
-            .iter()
-            .any(|message| matches!(message, Message::User { text } if text == "first"))
-    );
-    let history = runtime.inspector().session_history(&session_id, 1).unwrap();
-    let first_user_event = history
-        .events
-        .iter()
-        .find(|event| {
-            event.event_type == SessionEventType::UserMessage && event.payload["content"] == "first"
-        })
-        .unwrap();
-    let third_manifest = history
-        .events
-        .iter()
-        .find(|event| {
-            event.event_type == SessionEventType::ContextManifestCreated
-                && event.turn_id.as_deref() == Some("turn_3")
-        })
-        .unwrap();
-    assert!(history.events.iter().any(|event| {
-        event.event_type == SessionEventType::UserMessage && event.payload["content"] == "first"
-    }));
-    assert!(
-        !third_manifest.payload["included_event_ranges"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|range| {
-                range[0].as_u64().unwrap() <= first_user_event.sequence
-                    && first_user_event.sequence <= range[1].as_u64().unwrap()
-            })
-    );
-    assert!(
-        runtime
-            .inspector()
-            .conversation(&session_id)
-            .unwrap()
-            .value
-            .truncated
-    );
-    let oversized = runtime
-        .start_turn(turn(&session_id, &"x".repeat(100_000)))
-        .unwrap()
-        .outcome()
-        .unwrap();
-    assert_eq!(oversized.status, TurnStatus::BudgetExceeded);
-    assert_eq!(oversized.error.as_ref().unwrap().code, "context_budget");
-    assert_eq!(provider.requests().unwrap().len(), 3);
-}
-
-#[test]
-fn context_retrieval_can_select_relevant_older_turns_over_recent_ones() {
-    let runtime = common::runtime();
-    let pad = "p".repeat(2_000);
-    let provider = Arc::new(ScriptedProvider::new([
-        reply(&format!("Export finished successfully {pad}")),
-        reply(&format!("Camera adjusted {pad}")),
-        reply("It finished successfully"),
-    ]));
-    let mut configuration = config(provider.clone());
-    configuration.limits.max_context_tokens = 1_400;
-    configuration.limits.reserved_output_tokens = 0;
-    let session_id = create_session(&runtime, configuration);
-    for text in [
-        "Export the point cloud",
-        "Adjust the camera",
-        "How did export finish?",
-    ] {
-        assert_eq!(
-            run_turn(&runtime, &session_id, text).status,
-            TurnStatus::Succeeded
-        );
-    }
-
-    let requests = provider.requests().unwrap();
-    let third_context = serde_json::to_string(&requests[2].messages).unwrap();
-    assert!(third_context.contains("Export the point cloud"));
-    assert!(!third_context.contains("Adjust the camera"));
-}
-
-#[test]
-fn context_retrieval_uses_exact_historical_request_ids() {
-    let runtime = common::runtime();
-    let pad = "p".repeat(2_000);
-    let provider = Arc::new(ScriptedProvider::new([
-        action("1", "test__echo", json!({"text": "first"})),
-        reply(&format!("first request completed {pad}")),
-        reply(&format!("camera changed {pad}")),
-        reply(&format!("no such request {pad}")),
-        reply(&format!("found the earlier request {pad}")),
-        reply(&format!("found the earlier turn {pad}")),
-        reply("found the earlier event"),
-    ]));
-    let mut configuration = config(provider.clone());
-    configuration.limits.max_context_tokens = 1_400;
-    configuration.limits.reserved_output_tokens = 0;
-    let session_id = create_session(&runtime, configuration);
-
-    let first_turn = runtime
-        .start_turn(turn(&session_id, "Create the first record"))
-        .unwrap();
-    let request = next_request(&runtime);
-    runtime
-        .report(
-            &request.key(),
-            HostReport::Completed {
-                output: json!({"text": "first"}),
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        outcome_within(&first_turn).unwrap().status,
-        TurnStatus::Succeeded
-    );
-    let first_event_id = runtime
-        .inspector()
-        .session_history(&session_id, 1)
-        .unwrap()
-        .events
-        .iter()
-        .find(|event| {
-            event.event_type == SessionEventType::UserMessage
-                && event.turn_id.as_deref() == Some("turn_1")
-        })
-        .unwrap()
-        .event_id
-        .clone();
-    assert_eq!(
-        run_turn(&runtime, &session_id, "Change the camera").status,
-        TurnStatus::Succeeded
-    );
-    for query in [
-        "Check request_10".to_owned(),
-        "Check request_1".to_owned(),
-        "Check turn_1".to_owned(),
-        format!("Check {first_event_id}"),
-    ] {
-        assert_eq!(
-            run_turn(&runtime, &session_id, &query).status,
-            TurnStatus::Succeeded
-        );
-    }
-
-    let requests = provider.requests().unwrap();
-    let missing_context = serde_json::to_string(&requests[3].messages).unwrap();
-    assert!(!missing_context.contains("Create the first record"));
-    assert!(missing_context.contains("Change the camera"));
-    for request in &requests[4..7] {
-        let context = serde_json::to_string(&request.messages).unwrap();
-        assert!(context.contains("Create the first record"), "{context}");
-        assert!(!context.contains("Change the camera"), "{context}");
-    }
-}
-
-#[test]
-fn context_renders_plain_text_history_verbatim_with_event_provenance() {
-    let runtime = common::runtime();
-    let provider = Arc::new(ScriptedProvider::new([
-        reply("The exact first answer."),
-        reply("The next answer."),
+        action("c1", "test__echo", json!({"text": big_payload})),
+        reply("first answer"),
+        action(
+            "c2",
+            "manage_context",
+            json!({"action": "prune_tool_outputs"}),
+        ),
+        action(
+            "c3",
+            "manage_context",
+            json!({"action": "compact", "summary": "first task echoed a large payload"}),
+        ),
+        action("c4", "manage_context", json!({"action": "reset"})),
+        reply("context managed"),
     ]));
     let session_id = create_session(&runtime, config(provider.clone()));
-    run_turn(&runtime, &session_id, "First question");
-    run_turn(&runtime, &session_id, "Next question");
+    assert_eq!(
+        run_turn(&runtime, &session_id, "first turn").status,
+        TurnStatus::Succeeded
+    );
+    assert_eq!(
+        run_turn(&runtime, &session_id, "clean up context").status,
+        TurnStatus::Succeeded
+    );
 
     let requests = provider.requests().unwrap();
+    assert_eq!(requests.len(), 6);
+    // Turn 2 starts with the full verbatim transcript from turn 1.
+    assert!(
+        serde_json::to_string(&requests[2].input)
+            .unwrap()
+            .contains(&big_payload)
+    );
+    // After `prune_tool_outputs`, the large earlier tool output is replaced with a stub.
+    assert!(requests[3].input.iter().any(|item| matches!(
+        item,
+        InputItem::FunctionCallOutput { call_id, output }
+            if call_id == "c1" && output.contains("\"pruned\":true") && !output.contains(&big_payload)
+    )));
+    assert_eq!(last_tool_result(&requests[3])["removed_items"], 1);
+    // After `compact`, earlier history collapses into a single summary item.
+    assert_eq!(
+        requests[4].input[0],
+        InputItem::user("[Context summary]\nfirst task echoed a large payload")
+    );
+    // After `reset`, earlier history is cleared while keeping the active manage_context pair.
+    assert_eq!(requests[5].input.len(), 2);
     assert!(matches!(
-        &requests[1].messages[1],
-        Message::User { text } if text == "First question"
+        &requests[5].input[0],
+        InputItem::FunctionCall { call_id, .. } if call_id == "c4"
     ));
     assert!(matches!(
-        &requests[1].messages[2],
-        Message::Assistant { text, tool_calls, .. }
-            if text == "The exact first answer." && tool_calls.is_empty()
+        &requests[5].input[1],
+        InputItem::FunctionCallOutput { call_id, .. } if call_id == "c4"
     ));
-    let events = runtime
-        .inspector()
-        .session_history(&session_id, 1)
-        .unwrap()
-        .events;
-    let second_manifest = events
-        .iter()
-        .find(|event| {
-            event.event_type == SessionEventType::ContextManifestCreated
-                && event.turn_id.as_deref() == Some("turn_2")
-        })
-        .unwrap();
-    assert!(
-        !second_manifest.payload["summary_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|id| id == "turn_summary_turn_1")
-    );
-    let includes_sequence = |sequence| {
-        second_manifest.payload["included_event_ranges"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|range| {
-                range[0].as_u64().unwrap() <= sequence && sequence <= range[1].as_u64().unwrap()
-            })
-    };
-    for event_type in [
-        SessionEventType::UserMessage,
-        SessionEventType::AssistantMessage,
-    ] {
-        let event = events
-            .iter()
-            .find(|event| {
-                event.event_type == event_type && event.turn_id.as_deref() == Some("turn_1")
-            })
-            .unwrap();
-        assert!(includes_sequence(event.sequence));
-    }
-    for event_type in [
-        SessionEventType::TurnStarted,
-        SessionEventType::TurnCompleted,
-    ] {
-        let event = events
-            .iter()
-            .find(|event| {
-                event.event_type == event_type && event.turn_id.as_deref() == Some("turn_1")
-            })
-            .unwrap();
-        assert!(!includes_sequence(event.sequence));
-    }
-}
-
-#[test]
-fn context_summarizes_tool_turns_without_orphaned_pairs() {
-    let runtime = common::runtime();
-    let provider = Arc::new(ScriptedProvider::new([
-        action("1", "test__echo", json!({"text": "first"})),
-        reply("first turn done"),
-        reply("next turn done"),
-    ]));
-    let session_id = create_session(&runtime, config(provider.clone()));
-    let handle = runtime.start_turn(turn(&session_id, "echo")).unwrap();
-    let request = next_request(&runtime);
-    runtime
-        .report(
-            &request.key(),
-            HostReport::Completed {
-                output: json!({"text": "first"}),
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        outcome_within(&handle).unwrap().status,
-        TurnStatus::Succeeded
-    );
-    assert_eq!(
-        run_turn(&runtime, &session_id, "next").status,
-        TurnStatus::Succeeded
-    );
-
-    let requests = provider.requests().unwrap();
-    let messages = &requests[2].messages;
-    assert!(
-        !messages
-            .iter()
-            .any(|message| matches!(message, Message::Tool { .. }))
-    );
-    let Message::Assistant {
-        text, tool_calls, ..
-    } = &messages[2]
-    else {
-        panic!("assistant summary expected");
-    };
-    assert!(tool_calls.is_empty());
-    let summary: Json = serde_json::from_str(text).unwrap();
-    assert_eq!(summary["turn_summary"]["actions"][0]["state"], "completed");
-    assert_eq!(
-        summary["turn_summary"]["actions"][0]["result"]["output"]["text"],
-        "first"
-    );
-    let manifest = runtime
-        .inspector()
-        .session_history(&session_id, 1)
-        .unwrap()
-        .events
-        .into_iter()
-        .find(|event| {
-            event.event_type == SessionEventType::ContextManifestCreated
-                && event.turn_id.as_deref() == Some("turn_2")
-        })
-        .unwrap();
-    assert!(
-        manifest.payload["summary_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|id| id == "turn_summary_turn_1")
-    );
-}
-
-#[test]
-fn structured_queries_find_real_request_lifecycle_events_by_capability() {
-    let runtime = common::runtime();
-    let provider = Arc::new(ScriptedProvider::new([
-        action("1", "test__echo", json!({"text": "first"})),
-        action("2", "test__echo", json!({"text": "second"})),
-        reply("done"),
-        action("3", "test__echo", json!({"text": "third"})),
-        reply("new version done"),
-    ]));
-    let session_id = create_session(&runtime, config(provider));
-    let handle = runtime.start_turn(turn(&session_id, "echo")).unwrap();
-    let request = next_request(&runtime);
-    for report in [
-        HostReport::Accepted {
-            host_operation_id: Some("host_op_1".into()),
-        },
-        HostReport::Running,
-        HostReport::Progress(Progress {
-            fraction: Some(0.5),
-            message: Some("halfway".into()),
-        }),
-        HostReport::Completed {
-            output: json!({"text": "first"}),
-        },
-    ] {
-        runtime.report(&request.key(), report).unwrap();
-    }
-    let failed_request = next_request(&runtime);
-    runtime
-        .report(
-            &failed_request.key(),
-            HostReport::Failed(HostError::new("host_failed", "operation failed")),
-        )
-        .unwrap();
-    assert_eq!(
-        outcome_within(&handle).unwrap().status,
-        TurnStatus::Succeeded
-    );
-    let mut descriptor = echo_descriptor("test.echo");
-    descriptor.version = "2".into();
-    let mut capabilities = Catalogue::new();
-    capabilities.register(descriptor).unwrap();
-    runtime.set_capabilities(capabilities);
-    let next_turn = runtime.start_turn(turn(&session_id, "echo again")).unwrap();
-    let version_two = next_request(&runtime);
-    runtime
-        .report(
-            &version_two.key(),
-            HostReport::Completed {
-                output: json!({"text": "third"}),
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        outcome_within(&next_turn).unwrap().status,
-        TurnStatus::Succeeded
-    );
-
-    let inspector = runtime.inspector();
-    let events = inspector.session_history(&session_id, 1).unwrap().events;
-    let projection =
-        SessionProjection::from_history(&session_id, &events, &BTreeMap::new()).unwrap();
-    for event_type in [
-        SessionEventType::HostRequestAccepted,
-        SessionEventType::HostRequestRunning,
-        SessionEventType::HostRequestProgress,
-        SessionEventType::CapabilityRequestCompleted,
-    ] {
-        let source = events
-            .iter()
-            .find(|event| event.event_type == event_type)
-            .unwrap();
-        assert!(source.payload.get("capability_id").is_none());
-        let query = EventQuery {
-            event_types: vec![event_type],
-            request_id: Some(request.request_id.clone()),
-            capability_id: Some("test.echo".into()),
-            capability_version: Some("1".into()),
-            host_operation_id: Some("host_op_1".into()),
-            ..EventQuery::default()
-        };
-        let matches = projection.retrieve_events(&query);
-        assert_eq!(matches.len(), 1, "{event_type:?}");
-        assert_eq!(matches[0].event_id, source.event_id);
-        let wrong_version = EventQuery {
-            capability_version: Some("2".into()),
-            ..query
-        };
-        assert!(projection.retrieve_events(&wrong_version).is_empty());
-    }
-    let failed = events
-        .iter()
-        .find(|event| event.event_type == SessionEventType::CapabilityRequestFailed)
-        .unwrap();
-    assert!(failed.payload.get("capability_id").is_none());
-    let query = EventQuery {
-        event_types: vec![SessionEventType::CapabilityRequestFailed],
-        request_id: Some(failed_request.request_id),
-        capability_id: Some("test.echo".into()),
-        capability_version: Some("1".into()),
-        ..EventQuery::default()
-    };
-    let matches = projection.retrieve_events(&query);
-    assert_eq!(matches.len(), 1);
-    assert_eq!(matches[0].event_id, failed.event_id);
-    let wrong_capability = EventQuery {
-        capability_id: Some("test.other".into()),
-        ..query
-    };
-    assert!(projection.retrieve_events(&wrong_capability).is_empty());
-    for (version, request_id) in [("1", &request.request_id), ("2", &version_two.request_id)] {
-        let query = EventQuery {
-            event_types: vec![SessionEventType::CapabilityRequestCompleted],
-            capability_id: Some("test.echo".into()),
-            capability_version: Some(version.into()),
-            ..EventQuery::default()
-        };
-        let matches = projection.retrieve_events(&query);
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].request_id.as_ref(), Some(request_id));
-    }
-}
-
-#[test]
-fn context_manifests_track_selected_history_and_aggregate_policy() {
-    let runtime = common::runtime();
-    let mut descriptor = echo_descriptor("test.echo");
-    descriptor.context_policy = ContextPolicy::Aggregate;
-    let mut capabilities = Catalogue::new();
-    capabilities.register(descriptor).unwrap();
-    runtime.set_capabilities(capabilities);
-
-    let provider = Arc::new(ScriptedProvider::new([
-        action("1", "test__echo", json!({"text": "first"})),
-        action("2", "test__echo", json!({"text": "second"})),
-        reply("done"),
-    ]));
-    let session_id = create_session(&runtime, config(provider.clone()));
-    let handle = runtime.start_turn(turn(&session_id, "echo twice")).unwrap();
-    for expected in ["first", "second"] {
-        let request = next_request(&runtime);
-        runtime
-            .report(
-                &request.key(),
-                HostReport::Completed {
-                    output: json!({"text": expected}),
-                },
-            )
-            .unwrap();
-    }
-    assert_eq!(
-        outcome_within(&handle).unwrap().status,
-        TurnStatus::Succeeded
-    );
-
-    let model_requests = provider.requests().unwrap();
-    let Message::System {
-        text: second_context,
-    } = &model_requests[1].messages[0]
-    else {
-        panic!("system message expected");
-    };
-    assert!(second_context.contains("Deterministic operation history"));
-    assert!(
-        second_context.contains("\"invocation_count\":1"),
-        "{second_context}"
-    );
-    let Message::System {
-        text: third_context,
-    } = &model_requests[2].messages[0]
-    else {
-        panic!("system message expected");
-    };
-    for expected in [
-        "\"invocation_count\":2",
-        "\"completed_count\":2",
-        "\"failed_count\":0",
-    ] {
-        assert!(third_context.contains(expected), "{third_context}");
-    }
-    assert!(!third_context.contains("source_event_ids"));
-
-    let events = runtime
-        .inspector()
-        .session_history(&session_id, 1)
-        .unwrap()
-        .events;
-    let manifests: Vec<_> = events
-        .iter()
-        .filter(|event| event.event_type == SessionEventType::ContextManifestCreated)
-        .map(|event| (event.sequence, &event.payload))
-        .collect();
-    assert_eq!(manifests.len(), 3);
-    let context_event_sequences: Vec<_> = manifests.iter().map(|(sequence, _)| *sequence).collect();
-    for (_, manifest) in manifests {
-        assert_eq!(manifest["session_id"], session_id);
-        assert!(
-            !manifest["included_event_ranges"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
-        assert!(manifest["estimated_input_tokens"].as_u64().unwrap() <= 16_000);
-        assert!(manifest["capability_catalogue_version"].as_u64().unwrap() > 0);
-        for sequence in &context_event_sequences {
-            assert!(
-                !manifest["included_event_ranges"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|range| {
-                        range[0].as_u64().unwrap() <= *sequence
-                            && *sequence <= range[1].as_u64().unwrap()
-                    })
-            );
-        }
-    }
-}
-
-#[test]
-fn context_policies_handle_mixed_outcomes() {
-    for policy in [
-        ContextPolicy::Detailed,
-        ContextPolicy::Aggregate,
-        ContextPolicy::LatestState,
-    ] {
-        let runtime = common::runtime();
-        let mut descriptor = echo_descriptor("test.echo");
-        descriptor.context_policy = policy;
-        let mut capabilities = Catalogue::new();
-        capabilities.register(descriptor).unwrap();
-        runtime.set_capabilities(capabilities);
-        let provider = Arc::new(ScriptedProvider::new([
-            action("1", "test__echo", json!({"text": "first"})),
-            action("2", "test__echo", json!({"text": "second"})),
-            reply("done"),
-        ]));
-        let session_id = create_session(&runtime, config(provider.clone()));
-        let handle = runtime.start_turn(turn(&session_id, "echo twice")).unwrap();
-        let first = next_request(&runtime);
-        runtime
-            .report(
-                &first.key(),
-                HostReport::Failed(HostError::new("first_failed", "first failed")),
-            )
-            .unwrap();
-        let second = next_request(&runtime);
-        runtime
-            .report(
-                &second.key(),
-                HostReport::Completed {
-                    output: json!({"text": "second"}),
-                },
-            )
-            .unwrap();
-        assert_eq!(
-            outcome_within(&handle).unwrap().status,
-            TurnStatus::Succeeded
-        );
-        let requests = provider.requests().unwrap();
-        let Message::System { text } = &requests[2].messages[0] else {
-            panic!("system message expected");
-        };
-        match policy {
-            ContextPolicy::Detailed => {
-                assert!(!text.contains("Deterministic operation history"), "{text}");
-            }
-            ContextPolicy::Aggregate => {
-                for expected in [
-                    "\"invocation_count\":2",
-                    "\"completed_count\":1",
-                    "\"failed_count\":1",
-                    "\"latest_request_id\":\"request_2\"",
-                ] {
-                    assert!(text.contains(expected), "{text}");
-                }
-                assert!(!text.contains("source_event_ids"), "{text}");
-            }
-            ContextPolicy::LatestState => {
-                for expected in [
-                    "\"request_id\":\"request_2\"",
-                    "\"status\":\"completed\"",
-                    "\"result\":{\"text\":\"second\"}",
-                ] {
-                    assert!(text.contains(expected), "{text}");
-                }
-                assert!(!text.contains("invocation_count"), "{text}");
-            }
-        }
-    }
-}
-
-#[test]
-fn latest_state_preserves_the_latest_failure() {
-    let runtime = common::runtime();
-    let mut descriptor = echo_descriptor("test.echo");
-    descriptor.context_policy = ContextPolicy::LatestState;
-    let mut capabilities = Catalogue::new();
-    capabilities.register(descriptor).unwrap();
-    runtime.set_capabilities(capabilities);
-    let provider = Arc::new(ScriptedProvider::new([
-        action("1", "test__echo", json!({"text": "first"})),
-        action("2", "test__echo", json!({"text": "second"})),
-        reply("done"),
-    ]));
-    let session_id = create_session(&runtime, config(provider.clone()));
-    let handle = runtime.start_turn(turn(&session_id, "echo twice")).unwrap();
-    let first = next_request(&runtime);
-    runtime
-        .report(
-            &first.key(),
-            HostReport::Completed {
-                output: json!({"text": "first"}),
-            },
-        )
-        .unwrap();
-    let second = next_request(&runtime);
-    runtime
-        .report(
-            &second.key(),
-            HostReport::Failed(HostError::new("second_failed", "second failed")),
-        )
-        .unwrap();
-    assert_eq!(
-        outcome_within(&handle).unwrap().status,
-        TurnStatus::Succeeded
-    );
-    let requests = provider.requests().unwrap();
-    let Message::System { text } = &requests[2].messages[0] else {
-        panic!("system message expected");
-    };
-    let latest: Json = serde_json::from_str(
-        text.split_once("\nDeterministic operation history: ")
-            .unwrap()
-            .1,
-    )
-    .unwrap();
-    assert_eq!(
-        latest,
-        json!({
-            "capability_id": "test.echo",
-            "request_id": "request_2",
-            "status": "failed",
-            "result": {"code": "second_failed", "message": "second failed"},
-        })
-    );
 }
 
 #[test]
@@ -1730,11 +1077,11 @@ impl ModelProvider for HostProvider {
 
     fn stream(&self, request: ModelRequest) -> Result<Box<dyn ModelStream>, ModelError> {
         let question = request
-            .messages
+            .input
             .iter()
             .rev()
-            .find_map(|message| match message {
-                Message::User { text } => Some(text.as_str()),
+            .find_map(|item| match item {
+                InputItem::Message { role, content } if role == "user" => Some(content.as_str()),
                 _ => None,
             })
             .unwrap_or_default();
@@ -1865,7 +1212,6 @@ mockall::mock! {
     impl ModelProvider for Provider {
         fn id(&self) -> &str;
         fn stream(&self, request: ModelRequest) -> Result<Box<dyn ModelStream>, ModelError>;
-        fn reasoning_replay(&self) -> ReasoningReplay;
         fn models(&self) -> Result<Option<Vec<String>>, ModelError>;
         fn check(&self, model: &str) -> Result<Option<ProviderStatus>, ModelError>;
     }
@@ -1878,8 +1224,6 @@ fn next_step_drives_inline_dispatch_with_injected_mock_provider() {
     let runtime = common::runtime();
     let mut mock = MockProvider::new();
     mock.expect_id().return_const("mock-provider".to_string());
-    mock.expect_reasoning_replay()
-        .return_const(ReasoningReplay::Never);
     mock.expect_check()
         .times(1)
         .returning(|_| Ok(Some(ProviderStatus::Ready)));

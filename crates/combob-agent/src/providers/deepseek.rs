@@ -1,21 +1,13 @@
-//! DeepSeek's chat-completions API with thinking mode disabled.
+//! DeepSeek's Responses API.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::json;
-
 use super::{
     DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT, Endpoint, HttpClient, ModelError, ModelProvider,
-    ModelRequest, ModelStream, ProviderStatus, ReasoningReplay, Replay, bearer_header,
-    chat_completions_body, default_dependencies,
+    ModelRequest, ModelStream, ProviderStatus, bearer_header, default_dependencies, responses_body,
 };
 use crate::time::{Clock, SystemClock};
-
-/// DeepSeek returns its chain of thought in `reasoning_content`. Thinking is explicitly disabled
-/// in requests, so nothing is replayed. The field is still read if a backend returns it, so hosts
-/// can display it.
-const REPLAY: Replay = Replay::new("reasoning_content", ReasoningReplay::Never);
 
 /// Settings for [`DeepSeekProvider`], checked when the provider is constructed.
 ///
@@ -24,8 +16,8 @@ const REPLAY: Replay = Replay::new("reasoning_content", ReasoningReplay::Never);
 pub struct DeepSeekConfig {
     /// Sent as a bearer `Authorization` header. Must not be blank.
     pub api_key: String,
-    /// Root URL, but not `chat/completions` or `models`. It must be HTTP(S) without credentials,
-    /// query, or fragment.
+    /// Root URL, but not `responses` or `models`. It must be HTTP(S) without credentials, query,
+    /// or fragment.
     pub base_url: String,
     /// Upper bound for a whole stream, which the request's own timeout can only shorten, and for
     /// each `models` or `check` call. It must be positive.
@@ -57,14 +49,10 @@ impl DeepSeekConfig {
     }
 }
 
-/// A [`ModelProvider`] for DeepSeek's chat-completions API.
+/// A [`ModelProvider`] for DeepSeek's stateless Responses API (`POST /responses`).
 ///
 /// Construction validates the settings without touching the network; `models` and `check` block
-/// the calling thread, and streams are driven by ComboBee's event loop. Thinking is explicitly
-/// disabled, because enabling it requires replaying `reasoning_content` from every earlier turn,
-/// which the session log does not retain. If a backend still returns reasoning, it is streamed as
-/// [`ModelEvent::ReasoningDelta`](crate::model::ModelEvent::ReasoningDelta) for display but never
-/// replayed.
+/// the calling thread, and streams are driven by ComboBee's event loop.
 pub struct DeepSeekProvider {
     endpoint: Endpoint,
     auth: String,
@@ -124,16 +112,9 @@ impl ModelProvider for DeepSeekProvider {
     }
 
     fn stream(&self, request: ModelRequest) -> Result<Box<dyn ModelStream>, ModelError> {
-        let mut body = chat_completions_body(&request, REPLAY, "max_tokens")?;
-        // Thinking is on by default in the service. Keep it off so every turn stays usable without
-        // persisting and replaying reasoning across the whole session.
-        body["thinking"] = json!({"type": "disabled"});
+        let body = responses_body(&request)?;
         self.endpoint
-            .chat_stream(request, body, self.headers(), REPLAY)
-    }
-
-    fn reasoning_replay(&self) -> ReasoningReplay {
-        REPLAY.policy
+            .responses_stream(request, body, self.headers())
     }
 
     fn models(&self) -> Result<Option<Vec<String>>, ModelError> {

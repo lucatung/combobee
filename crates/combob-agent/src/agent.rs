@@ -13,7 +13,7 @@ use std::fmt;
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -25,29 +25,24 @@ use crate::broker::{
     Broker, CancelReason, Publication, PublishError, RequestHandle, RequestRecord, RequestStatus,
 };
 use crate::cancellation::{Cancellation, WaitCancelled};
-use crate::capability::{Catalogue, ContextPolicy, SharedCatalogue};
-use crate::compaction;
-use crate::context::{
-    CONTEXT_SCHEMA_VERSION, ContextManifest, ContextSnapshot, OperationAggregate, ProjectionState,
-    SessionProjection, event_ranges, request_summary,
-};
+use crate::capability::{Catalogue, SharedCatalogue};
 use crate::event::{BatchEvent, EventData, EventHub, EventScope, PendingNotifications, Topic};
 use crate::model::{
-    GenerationSettings, Message, ModelError, ModelErrorClass, ModelEvent, ModelProvider,
-    ModelRequest, ModelResponse, ReasoningReplay, ToolCall, ToolDefinition, Usage,
+    GenerationSettings, InputItem, ModelError, ModelErrorClass, ModelEvent, ModelProvider,
+    ModelRequest, ModelResponse, ToolCall, ToolDefinition, Usage,
 };
 use crate::queue::{HostEvent, HostEventQueue};
 use crate::runtime::{Executor, RuntimeError, RuntimeState};
-use crate::session::{EventDraft, SessionError, SessionEvent, SessionEventType, SessionJournal};
+use crate::session::{EventDraft, SessionError, SessionEventType, SessionJournal};
 use crate::time::{Clock, Sleep};
 use crate::wake::WakerSet;
 
 /// Bounds that keep one turn, and the turns of one session, finite.
 ///
-/// Counters are per turn. Exceeding a count or context limit ends the turn with
+/// Counters are per turn. Exceeding a count limit ends the turn with
 /// [`TurnStatus::BudgetExceeded`]. A session is rejected if any required duration is zero (except
-/// `cancellation_grace`), `max_concurrent_turns` or `max_model_calls` or `max_context_tokens` is
-/// zero, `compaction_threshold_percent` is outside `1..=100`, or a duration overflows the clock.
+/// `cancellation_grace`), `max_concurrent_turns` or `max_model_calls` is zero, or a duration
+/// overflows the clock.
 #[derive(Clone, Debug)]
 pub struct AgentLimits {
     /// How many turns a session may run at the same time.
@@ -66,25 +61,9 @@ pub struct AgentLimits {
     pub host_request_timeout: Duration,
     /// How long a cancelled turn waits for the host to confirm cancellation of its request.
     pub cancellation_grace: Duration,
-    /// Context window budget in tokens, covering messages, tool definitions, and reserved output
-    /// headroom.
-    pub max_context_tokens: usize,
-    /// Output token headroom reserved from `max_context_tokens` when sizing input context. Capped
-    /// internally to half of `max_context_tokens` for small budgets.
-    pub reserved_output_tokens: usize,
-    /// Percentage (`1..=100`) of the effective input budget at which rolling compaction triggers.
-    pub compaction_threshold_percent: u8,
     /// Maximum automatic retries for retryable provider errors (rate limits, network errors,
     /// server errors) before failing the turn. Zero disables automatic retries.
     pub max_provider_retries: usize,
-}
-
-impl AgentLimits {
-    /// Effective input token budget after reserving output headroom.
-    pub fn effective_input_tokens(&self) -> usize {
-        let reserve = self.reserved_output_tokens.min(self.max_context_tokens / 2);
-        self.max_context_tokens.saturating_sub(reserve).max(1)
-    }
 }
 
 impl Default for AgentLimits {
@@ -97,9 +76,6 @@ impl Default for AgentLimits {
             turn_timeout: None,
             host_request_timeout: Duration::from_secs(120),
             cancellation_grace: Duration::from_secs(5),
-            max_context_tokens: 128_000,
-            reserved_output_tokens: 8_192,
-            compaction_threshold_percent: 75,
             max_provider_retries: 2,
         }
     }
@@ -211,20 +187,18 @@ pub struct TurnRecord {
     pub error: Option<AgentError>,
 }
 
-/// A session's inspectable transcript, kept in sync with live events and rebuilt from history.
+/// Maximum turns retained in a live inspection [`Conversation`] before the oldest are dropped.
+const MAX_CONVERSATION_TURNS: usize = 256;
+
+/// A session's inspectable transcript, kept in sync with live events.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Conversation {
     pub session_id: String,
     pub closed: bool,
-    /// Set once old turns were dropped from `turns` to stay within the context limits.
+    /// Set once old turns were dropped from `turns` to stay within the retention cap.
     pub truncated: bool,
     /// Retained turns, oldest first.
     pub turns: VecDeque<TurnRecord>,
-    /// Serialized size of each entry in `turns`, kept by `record_turn` so that pruning does not
-    /// serialize every retained turn on each change. Replayed conversations leave it empty and are
-    /// never pruned.
-    #[serde(skip)]
-    turn_bytes: VecDeque<usize>,
 }
 
 impl Conversation {
@@ -234,34 +208,22 @@ impl Conversation {
             closed: false,
             truncated: false,
             turns: VecDeque::new(),
-            turn_bytes: VecDeque::new(),
         }
     }
 
-    /// Replaces the turn with the same ID, or appends it, then drops the oldest turns until the
-    /// transcript fits the context limits. The newest turn is always kept.
-    fn record_turn(&mut self, record: TurnRecord, limits: &AgentLimits) {
-        let bytes = json!(record).to_string().len();
+    /// Replaces the turn with the same ID, or appends it, dropping the oldest turns beyond
+    /// [`MAX_CONVERSATION_TURNS`].
+    fn record_turn(&mut self, record: TurnRecord) {
         match self
             .turns
             .iter()
             .position(|turn| turn.turn_id == record.turn_id)
         {
-            Some(index) => {
-                self.turns[index] = record;
-                self.turn_bytes[index] = bytes;
-            }
-            None => {
-                self.turns.push_back(record);
-                self.turn_bytes.push_back(bytes);
-            }
+            Some(index) => self.turns[index] = record,
+            None => self.turns.push_back(record),
         }
-        let mut bytes: usize = self.turn_bytes.iter().sum();
-        while self.turns.len() > 1 && bytes.div_ceil(4) > limits.max_context_tokens {
-            if self.turns.pop_front().is_none() {
-                break;
-            }
-            bytes -= self.turn_bytes.pop_front().unwrap_or_default();
+        while self.turns.len() > MAX_CONVERSATION_TURNS {
+            self.turns.pop_front();
             self.truncated = true;
         }
     }
@@ -375,7 +337,7 @@ impl ToolCatalogue {
     /// Builds the tool set for `catalogue`.
     ///
     /// Fails if two capabilities map to the same tool name or one collides with a built-in tool
-    /// name (`list_pending_requests`, `describe_capability`).
+    /// name (`list_pending_requests`, `describe_capability`, `manage_context`).
     pub fn new(catalogue: &Catalogue) -> Result<Self, RuntimeError> {
         let mut capabilities = BTreeMap::new();
         let mut definitions = vec![];
@@ -405,6 +367,21 @@ impl ToolCatalogue {
                 "Read a capability's full descriptor, including its input schema.",
                 json!({"capability_id": {"type": "string"}}),
                 json!(["capability_id"]),
+            ),
+            (
+                "manage_context",
+                "Manage your own conversation transcript to keep context lean. Use 'compact' with a concise summary to replace earlier history, 'prune_tool_outputs' to strip large earlier tool results while keeping messages, or 'reset' to clear earlier history.",
+                json!({
+                    "action": {
+                        "type": "string",
+                        "enum": ["compact", "prune_tool_outputs", "reset"]
+                    },
+                    "summary": {
+                        "type": "string",
+                        "description": "Required when action is 'compact': concise summary of facts, decisions, and state to carry forward."
+                    }
+                }),
+                json!(["action"]),
             ),
         ] {
             if capabilities.contains_key(name) {
@@ -752,68 +729,13 @@ struct ActiveTurn {
     outcome: Arc<TurnSlot>,
 }
 
-/// Adaptive session-level context budget state: calibrates bytes-per-token from real provider
-/// usage and remembers any reduced working cap after a provider context-length error.
-struct ContextBudgetState {
-    /// Moving average of serialized UTF-8 bytes per token, scaled by 100 (default 400 = 4.00).
-    bytes_per_token_x100: AtomicU64,
-    /// Dynamic upper bound on effective input tokens; lowered if the provider rejects a request
-    /// for exceeding its context length.
-    effective_input_cap: AtomicUsize,
-}
-
-impl Default for ContextBudgetState {
-    fn default() -> Self {
-        Self {
-            bytes_per_token_x100: AtomicU64::new(400),
-            effective_input_cap: AtomicUsize::new(usize::MAX),
-        }
-    }
-}
-
-impl ContextBudgetState {
-    fn effective_input_tokens(&self, limits: &AgentLimits) -> usize {
-        limits
-            .effective_input_tokens()
-            .min(self.effective_input_cap.load(Ordering::Relaxed))
-            .max(1)
-    }
-
-    fn estimate_tokens(&self, total_bytes: usize) -> usize {
-        let ratio = (self.bytes_per_token_x100.load(Ordering::Relaxed) as usize).max(1);
-        total_bytes.saturating_mul(100).div_ceil(ratio)
-    }
-
-    fn record_usage(&self, input_bytes: usize, actual_input_tokens: u64) {
-        if input_bytes == 0 || actual_input_tokens == 0 {
-            return;
-        }
-        let observed =
-            ((input_bytes as u64).saturating_mul(100) / actual_input_tokens).clamp(150, 600);
-        let prev = self.bytes_per_token_x100.load(Ordering::Relaxed);
-        let next = (prev.saturating_mul(3).saturating_add(observed)) / 4;
-        self.bytes_per_token_x100
-            .store(next.clamp(150, 600), Ordering::Relaxed);
-    }
-
-    fn shrink_cap(&self, failed_estimated_tokens: usize) {
-        let reduced = (failed_estimated_tokens.saturating_mul(3) / 4).max(512);
-        self.effective_input_cap
-            .fetch_min(reduced, Ordering::Relaxed);
-    }
-}
-
 struct Session {
     config: Arc<SessionConfig>,
     /// Turns currently running, keyed by turn ID.
     active: BTreeMap<String, ActiveTurn>,
     closed: bool,
-    /// Whether a checkpoint is being written. At most one runs per session.
-    compacting: bool,
-    /// The session's projection, brought up to date before each model call.
-    projection: Arc<Mutex<ProjectionState>>,
-    /// Session-wide token estimator and dynamic context cap.
-    budget: Arc<ContextBudgetState>,
+    /// Flat Responses API transcript shared across turns in this session.
+    transcript: Arc<Mutex<Vec<InputItem>>>,
 }
 
 /// Runs sessions and their turns: admission, scheduling on the internal executor, and shutdown.
@@ -869,9 +791,6 @@ impl AgentEngine {
                 .turn_timeout
                 .is_some_and(|timeout| timeout.is_zero() || now.checked_add(timeout).is_none())
             || limits.host_request_timeout.is_zero()
-            || limits.max_context_tokens == 0
-            || limits.compaction_threshold_percent == 0
-            || limits.compaction_threshold_percent > 100
             || now.checked_add(limits.request_timeout).is_none()
             || now.checked_add(limits.host_request_timeout).is_none()
             || now.checked_add(limits.cancellation_grace).is_none()
@@ -924,9 +843,7 @@ impl AgentEngine {
                 config: Arc::new(config),
                 active: BTreeMap::new(),
                 closed: false,
-                compacting: false,
-                projection: Arc::new(Mutex::new(ProjectionState::new(&id))),
-                budget: Arc::new(ContextBudgetState::default()),
+                transcript: Arc::new(Mutex::new(Vec::new())),
             },
         );
         drop(sessions);
@@ -939,13 +856,8 @@ impl AgentEngine {
             return Err(RuntimeError::Agent("user message must not be empty".into()));
         }
         let catalogue_snapshot = self.capabilities.snapshot();
-        let catalogue_version = catalogue_snapshot.version;
         let catalogue = catalogue_snapshot.catalogue;
         let tools = Arc::new(ToolCatalogue::new(&catalogue)?);
-        let context_policies = catalogue
-            .descriptors()
-            .map(|descriptor| (descriptor.id.clone(), descriptor.context_policy))
-            .collect();
         let mut sessions = self
             .sessions
             .lock()
@@ -974,8 +886,7 @@ impl AgentEngine {
         let cancellation = request.cancellation.child();
         let slot = TurnSlot::new(self.clock.clone());
         let config = state.config.clone();
-        let projection = state.projection.clone();
-        let budget = state.budget.clone();
+        let transcript = state.transcript.clone();
         // Registered before the task exists so cancel_session and close_session see the turn
         // from the moment it is admitted.
         state.active.insert(
@@ -1014,15 +925,11 @@ impl AgentEngine {
             cancellation: cancellation.clone(),
             config,
             catalogue,
-            catalogue_version,
-            context_policies,
-            projection,
-            budget,
+            transcript,
             tools,
             request,
-            messages: vec![],
-            last_input_tokens: 0,
-            last_input_bytes: 0,
+            current_response_start: 0,
+            pending_call_ids: Vec::new(),
             consecutive_repairs: 0,
         };
         let worker_slot = slot.clone();
@@ -1048,72 +955,6 @@ impl AgentEngine {
             return Err(RuntimeError::Closed);
         }
         Ok(TurnHandle::new(turn_id, cancellation, slot))
-    }
-
-    /// Writes a checkpoint for the session in the background, unless one is already being written.
-    /// The turn that just ended and any turn still running are never covered.
-    ///
-    /// A checkpoint that cannot be recorded is dropped, and the next turn that finds compaction
-    /// due tries again. A checkpoint is not recorded once the runtime is closing.
-    fn start_compaction(
-        &self,
-        session_id: &str,
-        newest_turn_id: &str,
-        policies: &BTreeMap<String, ContextPolicy>,
-    ) {
-        let (config, projection) = {
-            let Ok(mut sessions) = self.sessions.lock() else {
-                return;
-            };
-            let Some(session) = sessions.get_mut(session_id) else {
-                return;
-            };
-            if session.closed || session.compacting {
-                return;
-            }
-            session.compacting = true;
-            (session.config.clone(), session.projection.clone())
-        };
-        let plan = catch_up(&self.journal, session_id, &projection, policies)
-            .ok()
-            .and_then(|view| compaction::plan(&view, newest_turn_id, &config.limits));
-        let Some(plan) = plan else {
-            self.finish_compaction(session_id);
-            return;
-        };
-        let engine = self.clone();
-        let task_session_id = session_id.to_owned();
-        let stop = self.closed.clone();
-        let spawned = self.executor.spawn(async move {
-            let checkpoint = compaction::summarize(
-                config.provider.as_ref(),
-                &config.model,
-                plan,
-                &config.limits,
-                stop.child(),
-            )
-            .await;
-            if !stop.is_cancelled()
-                && let Ok(payload) = serde_json::to_value(&checkpoint)
-            {
-                let _ = engine.journal.append(
-                    &task_session_id,
-                    EventDraft::new(SessionEventType::ContextCompacted, payload),
-                );
-            }
-            engine.finish_compaction(&task_session_id);
-        });
-        if spawned.is_err() {
-            self.finish_compaction(session_id);
-        }
-    }
-
-    fn finish_compaction(&self, session_id: &str) {
-        if let Ok(mut sessions) = self.sessions.lock()
-            && let Some(session) = sessions.get_mut(session_id)
-        {
-            session.compacting = false;
-        }
     }
 
     pub fn cancel_session(&self, id: &str) -> Result<(), RuntimeError> {
@@ -1271,20 +1112,18 @@ struct TurnRunner {
     agents: AgentEngine,
     config: Arc<SessionConfig>,
     catalogue: Arc<Catalogue>,
-    catalogue_version: u64,
-    context_policies: BTreeMap<String, ContextPolicy>,
-    projection: Arc<Mutex<ProjectionState>>,
-    budget: Arc<ContextBudgetState>,
+    transcript: Arc<Mutex<Vec<InputItem>>>,
     tools: Arc<ToolCatalogue>,
     request: TurnRequest,
     record: TurnRecord,
-    messages: Vec<Message>,
     deadline: Option<Instant>,
     cancellation: Cancellation,
-    /// The estimated input of the latest model call, which decides whether compaction is due.
-    last_input_tokens: usize,
-    /// Serialized byte length of the latest model call's messages + tools, for usage calibration.
-    last_input_bytes: usize,
+    /// Index in `transcript` where the current model response's items begin, so `manage_context`
+    /// only rewrites earlier history and never breaks in-flight tool-call/output pairs.
+    current_response_start: usize,
+    /// Call IDs from the current model response that do not yet have a `FunctionCallOutput` in the
+    /// transcript; paired with a synthetic error output if the turn ends early.
+    pending_call_ids: Vec<String>,
     /// Consecutive repair attempts without intervening progress.
     consecutive_repairs: usize,
 }
@@ -1293,13 +1132,14 @@ impl TurnRunner {
     async fn run(mut self) -> Result<TurnOutcome, RuntimeError> {
         // Contain provider panics without leaving a session permanently busy.
         let result = guarded_future(self.drive()).await;
+        self.pair_abandoned_calls();
         self.record.error = result.as_ref().err().cloned();
         self.record.status = match &result {
             Ok(_) => TurnStatus::Succeeded,
             Err(error) => match error.code.as_str() {
                 "cancelled" => TurnStatus::Cancelled,
                 "turn_timeout" => TurnStatus::TimedOut,
-                "budget" | "context_budget" | "response_budget" => TurnStatus::BudgetExceeded,
+                "budget" => TurnStatus::BudgetExceeded,
                 _ => TurnStatus::Failed,
             },
         };
@@ -1335,13 +1175,6 @@ impl TurnRunner {
         published
             .map_err(|error| RuntimeError::Agent(error.to_string()))?
             .notify();
-        if completion.is_ok() && compaction::is_due(self.last_input_tokens, &self.config.limits) {
-            self.agents.start_compaction(
-                &self.request.session_id,
-                &self.record.turn_id,
-                &self.context_policies,
-            );
-        }
         completion.map_err(|error| RuntimeError::Agent(error.to_string()))?;
         Ok(TurnOutcome {
             turn_id: self.record.turn_id,
@@ -1353,6 +1186,25 @@ impl TurnRunner {
             repairs: self.record.repairs,
             usage: self.record.usage,
         })
+    }
+
+    /// Ensures any tool calls appended to the transcript before an early exit receive an error
+    /// output so the next Responses API call does not fail with an orphaned `function_call`.
+    fn pair_abandoned_calls(&mut self) {
+        if self.pending_call_ids.is_empty() {
+            return;
+        }
+        let output = json!({
+            "error": {
+                "code": "cancelled",
+                "message": "turn ended before this tool call completed"
+            }
+        });
+        if let Ok(mut transcript) = self.transcript.lock() {
+            for call_id in self.pending_call_ids.drain(..) {
+                transcript.push(InputItem::function_call_output(call_id, &output));
+            }
+        }
     }
 
     /// Cancellation is checked before the deadline so an explicit cancel is never reported as a
@@ -1405,7 +1257,7 @@ impl TurnRunner {
             .update_batch_deferred(
                 |state| {
                     if let Some(conversation) = state.conversations.get_mut(session) {
-                        Arc::make_mut(conversation).record_turn(record, &self.config.limits);
+                        Arc::make_mut(conversation).record_turn(record);
                     }
                 },
                 vec![BatchEvent {
@@ -1551,17 +1403,15 @@ impl TurnRunner {
                 "message_id": self.record.messages[0].message_id, "text": self.request.text
             }),
         )?;
-        self.messages.push(Message::User {
-            text: self.request.text.clone(),
-        });
+        self.push_transcript_item(InputItem::user(self.request.text.clone()))?;
         loop {
             self.check()?;
             if self.record.model_calls >= self.config.limits.max_model_calls {
                 return Err(AgentError::new("budget", "model request limit reached"));
             }
             self.state(TurnState::Thinking)?;
-            let mut recovered_context = false;
-            let mut messages = self.context().await?.messages();
+            let input = self.snapshot_transcript()?;
+            let instructions = self.instructions();
             self.record.model_calls += 1;
             let message_id = format!(
                 "{}_assistant_{}",
@@ -1575,41 +1425,23 @@ impl TurnRunner {
                 actions: vec![],
                 completed: false,
             });
-            let response = loop {
-                match self.model(messages, &message_id).await {
-                    Ok(response) => break response,
-                    // A malformed response is the only model failure the model can fix: keep what
-                    // was streamed, spend a repair, and tell the model what was wrong.
-                    Err(error) if error.code == "invalid_response" => {
-                        self.record_partial_assistant(&message_id)?;
-                        self.repair(error.clone())?;
-                        self.messages.push(Message::User {
-                            text: format!("Repair the malformed response: {error}"),
-                        });
-                        // Break out to the outer turn loop for a fresh model call.
-                        break ModelResponse {
-                            finish_reason: "__repair__".into(),
-                            ..ModelResponse::default()
-                        };
-                    }
-                    // If the provider rejected the prompt for exceeding its context window, shrink
-                    // the working budget, compact/prune, and retry once before failing the turn.
-                    Err(error) if !recovered_context && is_context_overflow_error(&error) => {
-                        recovered_context = true;
-                        self.budget.shrink_cap(self.last_input_tokens);
-                        let _ = self.compact_now().await;
-                        messages = self.context().await?.messages();
-                        continue;
-                    }
-                    Err(error) => {
-                        self.record_partial_assistant(&message_id)?;
-                        return Err(error);
-                    }
+            let response = match self.model(instructions, input, &message_id).await {
+                Ok(response) => response,
+                // A malformed response is the only model failure the model can fix: keep what was
+                // streamed, spend a repair, and tell the model what was wrong.
+                Err(error) if error.code == "invalid_response" => {
+                    self.record_partial_assistant(&message_id)?;
+                    self.repair(error.clone())?;
+                    self.push_transcript_item(InputItem::user(format!(
+                        "Repair the malformed response: {error}"
+                    )))?;
+                    continue;
+                }
+                Err(error) => {
+                    self.record_partial_assistant(&message_id)?;
+                    return Err(error);
                 }
             };
-            if response.finish_reason == "__repair__" {
-                continue;
-            }
             // A response that completes after cancellation or the deadline is not acted on, and
             // no tool call from it is proposed.
             if let Err(error) = self.check() {
@@ -1641,20 +1473,29 @@ impl TurnRunner {
                     "message_id": message_id, "text": response.text, "reasoning": response.reasoning
                 }),
             )?;
-            // Reasoning goes back to the model only for providers that accept or require it.
-            let replayed_reasoning = match self.config.provider.reasoning_replay() {
-                ReasoningReplay::Never => String::new(),
-                ReasoningReplay::Optional | ReasoningReplay::Required => response.reasoning.clone(),
-            };
-            self.messages.push(Message::Assistant {
-                text: response.text.clone(),
-                reasoning: replayed_reasoning,
-                tool_calls: response.tool_calls.clone(),
-            });
+            {
+                let mut transcript = self
+                    .transcript
+                    .lock()
+                    .map_err(|_| AgentError::new("internal", "transcript lock poisoned"))?;
+                self.current_response_start = transcript.len();
+                transcript.extend(response.reasoning_items.iter().cloned());
+                if !response.text.is_empty() {
+                    transcript.push(InputItem::assistant(response.text.clone()));
+                }
+                for call in &response.tool_calls {
+                    transcript.push(InputItem::function_call(call));
+                }
+            }
             if response.tool_calls.is_empty() {
                 self.consecutive_repairs = 0;
                 return Ok(response.text);
             }
+            self.pending_call_ids = response
+                .tool_calls
+                .iter()
+                .map(|call| call.id.clone())
+                .collect();
             for call in response.tool_calls {
                 self.check()?;
                 self.record.actions += 1;
@@ -1713,10 +1554,10 @@ impl TurnRunner {
                     None => "succeeded",
                 };
                 self.finish_action(state, result.clone())?;
-                self.messages.push(Message::Tool {
-                    call_id: call.id,
-                    result: result.clone(),
-                });
+                self.push_transcript_item(InputItem::function_call_output(&call.id, &result))?;
+                if let Some(pos) = self.pending_call_ids.iter().position(|id| id == &call.id) {
+                    self.pending_call_ids.remove(pos);
+                }
                 if failed {
                     self.repair(AgentError::new("action_failed", result.to_string()))?;
                 } else {
@@ -1725,199 +1566,39 @@ impl TurnRunner {
             }
         }
     }
-}
 
-impl TurnRunner {
-    /// Runs one synchronous compaction checkpoint over earlier completed turns if any are eligible.
-    async fn compact_now(&self) -> bool {
-        let Ok(view) = catch_up(
-            &self.agents.journal,
-            &self.request.session_id,
-            &self.projection,
-            &self.context_policies,
-        ) else {
-            return false;
-        };
-        let Some(plan) = compaction::plan(&view, &self.record.turn_id, &self.config.limits) else {
-            return false;
-        };
-        let checkpoint = compaction::summarize(
-            self.config.provider.as_ref(),
-            &self.config.model,
-            plan,
-            &self.config.limits,
-            self.cancellation.child(),
-        )
-        .await;
-        if self.cancellation.is_cancelled() {
-            return false;
+    fn instructions(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.config.host_instructions.trim().is_empty() {
+            parts.push(self.config.host_instructions.trim());
         }
-        let Ok(payload) = serde_json::to_value(&checkpoint) else {
-            return false;
-        };
-        self.agents
-            .journal
-            .append(
-                &self.request.session_id,
-                EventDraft::new(SessionEventType::ContextCompacted, payload),
-            )
-            .is_ok()
+        if !self.config.session_instructions.trim().is_empty() {
+            parts.push(self.config.session_instructions.trim());
+        }
+        parts.push(
+            "Each capability is a tool. Calling a tool proposes a request to the host application; \
+             the host decides whether and how to execute it and reports the outcome as the tool \
+             result. Do not assume an effect before its outcome arrives. Requests are not \
+             transactional and are not retried automatically. Identify host objects only with \
+             resource references the host returned. Use manage_context whenever earlier history \
+             becomes large or irrelevant to compact, prune tool outputs, or reset your transcript.",
+        );
+        parts.join("\n")
     }
 
-    /// Builds the context for the next model call and journals its manifest, so history shows
-    /// exactly which events and summaries the model was given.
-    async fn context(&mut self) -> Result<ContextSnapshot, AgentError> {
-        let pending_requests = self
-            .agents
-            .broker
-            .pending(&self.request.session_id)
-            .map_err(publish_error)?;
-        let session_memory = catch_up(
-            &self.agents.journal,
-            &self.request.session_id,
-            &self.projection,
-            &self.context_policies,
-        )?;
-        let snapshot = match self.build_context(session_memory, pending_requests.clone()) {
-            Ok(snapshot) => snapshot,
-            Err(error) if error.code == "context_budget" => {
-                if self.compact_now().await {
-                    let refreshed = catch_up(
-                        &self.agents.journal,
-                        &self.request.session_id,
-                        &self.projection,
-                        &self.context_policies,
-                    )?;
-                    self.build_context(refreshed, pending_requests)?
-                } else {
-                    return Err(error);
-                }
-            }
-            Err(error) => return Err(error),
-        };
-        self.last_input_tokens = snapshot.manifest.estimated_input_tokens;
-        self.record_event(
-            SessionEventType::ContextManifestCreated,
-            serde_json::to_value(&snapshot.manifest)
-                .map_err(|error| AgentError::new("internal", error.to_string()))?,
-            None,
-        )?;
-        Ok(snapshot)
+    fn snapshot_transcript(&self) -> Result<Vec<InputItem>, AgentError> {
+        self.transcript
+            .lock()
+            .map(|items| items.clone())
+            .map_err(|_| AgentError::new("internal", "transcript lock poisoned"))
     }
 
-    /// Fits the system context, current turn, and as much earlier history as the limits allow.
-    ///
-    /// If the current turn's tool outputs push the mandatory context over budget, older tool
-    /// results are pruned to compact stubs (preserving tool-call/result pairs) before giving up
-    /// with `context_budget`. Earlier turns and operation aggregates are then added while they fit.
-    fn build_context(
-        &mut self,
-        session_memory: Arc<SessionProjection>,
-        pending_requests: Vec<RequestRecord>,
-    ) -> Result<ContextSnapshot, AgentError> {
-        let instructions = format!(
-            "{}\n{}\nEach capability is a tool. Calling a tool proposes a request to the host application; \
-             the host decides whether and how to execute it and reports the outcome, which is returned \
-             as the tool result. Do not assume an effect before its outcome arrives. Requests are not \
-             transactional: earlier successful operations are not rolled back, and nothing is retried \
-             automatically. Identify host objects only with resource references the host returned; never \
-             invent them. Inspect rejections and errors before proposing a correction.",
-            self.config.host_instructions, self.config.session_instructions
-        );
-        let mut snapshot = ContextSnapshot {
-            instructions,
-            capabilities: self.catalogue.descriptors().cloned().collect(),
-            session_memory,
-            recent_messages: self.messages.clone(),
-            relevant_operations: Vec::new(),
-            pending_requests,
-            manifest: ContextManifest {
-                context_id: format!(
-                    "context_{}_{}",
-                    self.record.turn_id,
-                    self.record.model_calls.saturating_add(1)
-                ),
-                session_id: self.request.session_id.clone(),
-                included_event_ranges: Vec::new(),
-                summary_ids: Vec::new(),
-                capability_catalogue_version: self.catalogue_version,
-                estimated_input_tokens: 0,
-                context_schema_version: CONTEXT_SCHEMA_VERSION,
-            },
-        };
-        let tools_bytes = serde_json::to_vec(&self.tools.definitions)
-            .map_err(|error| AgentError::new("internal", error.to_string()))?
-            .len();
-        let mandatory_size = MessageSize::of(&snapshot.messages())?;
-        if !mandatory_size.fits(tools_bytes, &self.config.limits, &self.budget) {
-            let max_tokens = self.budget.effective_input_tokens(&self.config.limits);
-            let ratio = (self.budget.bytes_per_token_x100.load(Ordering::Relaxed) as usize).max(1);
-            let allowed_bytes = max_tokens.saturating_mul(ratio) / 100;
-            let current_bytes = mandatory_size.array_bytes().saturating_add(tools_bytes);
-            let excess_bytes = current_bytes.saturating_sub(allowed_bytes);
-            if prune_tool_outputs(&mut self.messages, excess_bytes) {
-                snapshot.recent_messages = self.messages.clone();
-            }
-            if !MessageSize::of(&snapshot.messages())?.fits(
-                tools_bytes,
-                &self.config.limits,
-                &self.budget,
-            ) {
-                return Err(AgentError::new(
-                    "context_budget",
-                    "current turn, system context and tools exceed context limits",
-                ));
-            }
-        }
-        let (mut selected_event_ids, aggregate_summary_ids) = select_operation_context(
-            &mut snapshot,
-            tools_bytes,
-            &self.config.limits,
-            &self.budget,
-            &self.context_policies,
-        )?;
-        let (turn_event_ids, turn_summary_ids) = select_turn_context(
-            &mut snapshot,
-            &self.record.turn_id,
-            &self.request.text,
-            &self.messages,
-            tools_bytes,
-            &self.config.limits,
-            &self.budget,
-        )?;
-        selected_event_ids.extend(turn_event_ids);
-        // All of the current turn is in context, so all its events are listed. The turn's summary
-        // holds them, without manifests, which describe model calls rather than being read.
-        selected_event_ids.extend(
-            snapshot
-                .session_memory
-                .turns
-                .iter()
-                .filter(|summary| summary.turn_id == self.record.turn_id)
-                .flat_map(|summary| summary.source_event_ids.iter().cloned()),
-        );
-        // Providers reject orphaned tool calls or results, so fail here instead of at the provider.
-        let messages = snapshot.messages();
-        if !tool_pairs_are_complete(&messages) {
-            return Err(AgentError::new(
-                "context_protocol",
-                "context contains an incomplete tool-call/result pair",
-            ));
-        }
-        snapshot.manifest.included_event_ranges = event_ranges(&selected_event_ids);
-        snapshot.manifest.summary_ids = snapshot
-            .session_memory
-            .checkpoint
-            .as_ref()
-            .map(|checkpoint| checkpoint.checkpoint_id.clone())
-            .into_iter()
-            .chain(turn_summary_ids)
-            .chain(aggregate_summary_ids)
-            .collect();
-        let final_size = MessageSize::of(&messages)?;
-        self.last_input_bytes = final_size.array_bytes().saturating_add(tools_bytes);
-        snapshot.manifest.estimated_input_tokens = final_size.tokens(tools_bytes, &self.budget);
-        Ok(snapshot)
+    fn push_transcript_item(&self, item: InputItem) -> Result<(), AgentError> {
+        self.transcript
+            .lock()
+            .map_err(|_| AgentError::new("internal", "transcript lock poisoned"))?
+            .push(item);
+        Ok(())
     }
 }
 
@@ -1990,6 +1671,27 @@ impl TurnRunner {
                     .get(&args.capability_id)
                     .map(|descriptor| json!(descriptor))
                     .ok_or_else(|| AgentError::new("not_found", "capability not found"))
+            }
+            "manage_context" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Args {
+                    action: String,
+                    summary: Option<String>,
+                }
+                let args: Args = parse_args(&call.arguments)?;
+                let mut transcript = self
+                    .transcript
+                    .lock()
+                    .map_err(|_| AgentError::new("internal", "transcript lock poisoned"))?;
+                let (result, new_start) = apply_manage_context(
+                    &mut transcript,
+                    self.current_response_start,
+                    &args.action,
+                    args.summary.as_deref(),
+                )?;
+                self.current_response_start = new_start;
+                Ok(result)
             }
             _ => Err(AgentError::new(
                 "unknown_action",
@@ -2091,7 +1793,8 @@ impl TurnRunner {
     /// and provider-status diagnostics for both outcomes.
     async fn model(
         &mut self,
-        messages: Vec<Message>,
+        instructions: String,
+        input: Vec<InputItem>,
         message_id: &str,
     ) -> Result<ModelResponse, AgentError> {
         let mut retry_attempt = 0usize;
@@ -2110,7 +1813,8 @@ impl TurnRunner {
             };
             let request = ModelRequest {
                 model: self.config.model.clone(),
-                messages: messages.clone(),
+                instructions: instructions.clone(),
+                input: input.clone(),
                 tools: self.tools.definitions.clone(),
                 generation: self.config.generation.clone(),
                 cancellation: self.cancellation.child(),
@@ -2119,8 +1823,8 @@ impl TurnRunner {
             self.diagnostic(Topic::Model, "model.request_started", || (json!({
                 "provider": self.config.provider.id(), "model": request.model, "turn": self.record.turn_id,
                 "attempt": self.record.model_calls, "retry": retry_attempt,
-                "message_count": request.messages.len(), "tool_count": request.tools.len()
-            }), Some(json!({"messages": request.messages, "tools": request.tools, "generation": request.generation}))))?;
+                "input_count": request.input.len(), "tool_count": request.tools.len()
+            }), Some(json!({"instructions": request.instructions, "input": request.input, "tools": request.tools, "generation": request.generation}))))?;
             let started = self.agents.clock.now();
             let result = self.receive(request, message_id, turn_limited).await;
             let latency_ms = self
@@ -2132,8 +1836,6 @@ impl TurnRunner {
             match &result {
                 Ok(response) => {
                     if let Some(usage) = &response.usage {
-                        self.budget
-                            .record_usage(self.last_input_bytes, usage.input_tokens);
                         self.record.usage.input_tokens = self
                             .record
                             .usage
@@ -2424,333 +2126,93 @@ impl TurnRunner {
     }
 }
 
-// Chooses which history and operation summaries fit into a model call's context budget.
-
-/// Greedily adds operation aggregates, newest request first, as long as the context still fits.
-/// Returns the source event IDs and summary IDs of the aggregates that were kept.
+/// Applies a model-initiated `manage_context` operation to the prefix of `transcript` strictly
+/// before `active_start`, leaving the current response's items and tool calls intact.
 ///
-/// `Detailed` operations are skipped: they have no aggregate form to add here.
-fn select_operation_context(
-    snapshot: &mut ContextSnapshot,
-    tools_bytes: usize,
-    limits: &AgentLimits,
-    budget: &ContextBudgetState,
-    policies: &BTreeMap<String, ContextPolicy>,
-) -> Result<(Vec<String>, Vec<String>), AgentError> {
-    let mut indices: Vec<_> = (0..snapshot.session_memory.operation_aggregates.len()).collect();
-    indices.sort_by_key(|&index| {
-        std::cmp::Reverse(
-            crate::broker::request_ordinal(
-                &snapshot.session_memory.operation_aggregates[index].latest_request_id,
-            )
-            .unwrap_or_default(),
-        )
-    });
-    let mut event_ids = Vec::new();
-    let mut summary_ids = Vec::new();
-    for index in indices {
-        let aggregate = &snapshot.session_memory.operation_aggregates[index];
-        // The policy comes from the catalogue this turn runs against, not from when the operation
-        // was first seen.
-        let policy = policies
-            .get(&aggregate.capability_id)
-            .copied()
-            .unwrap_or(ContextPolicy::Detailed);
-        if policy == ContextPolicy::Detailed {
-            continue;
-        }
-        snapshot.relevant_operations.push(OperationAggregate {
-            policy,
-            ..aggregate.clone()
-        });
-        if MessageSize::of(&snapshot.messages())?.fits(tools_bytes, limits, budget) {
-            event_ids.extend(aggregate.source_event_ids.iter().cloned());
-            summary_ids.push(format!("operation_aggregate_{}", aggregate.capability_id));
-        } else {
-            snapshot.relevant_operations.pop();
-        }
-    }
-    Ok((event_ids, summary_ids))
-}
-
-/// Greedily adds earlier turns to the recent messages while the context still fits, preferring
-/// turns the session memory retrieves for `query`, then lexical relevance, then recency.
-/// Returns the source event IDs and the IDs of summarised (non-verbatim) turns that were kept.
-///
-/// A turn that does not fit is skipped rather than ending the search, so a smaller, older turn
-/// can still be included.
-fn select_turn_context(
-    snapshot: &mut ContextSnapshot,
-    current_turn_id: &str,
-    query: &str,
-    current_messages: &[Message],
-    tools_bytes: usize,
-    limits: &AgentLimits,
-    budget: &ContextBudgetState,
-) -> Result<(Vec<String>, Vec<String>), AgentError> {
-    let retrieved_turn_ids = snapshot.session_memory.retrieve_turn_ids(query);
-    let covered_through = snapshot
-        .session_memory
-        .checkpoint
-        .as_ref()
-        .map(|checkpoint| checkpoint.covered_through_sequence);
-    let mut indices: Vec<_> = snapshot
-        .session_memory
-        .turns
-        .iter()
-        .enumerate()
-        .filter_map(|(index, summary)| {
-            let covered = covered_through.is_some_and(|through| summary.source_sequence <= through);
-            (summary.turn_id != current_turn_id && !covered).then_some(index)
-        })
-        .collect();
-    indices.sort_by_key(|&index| {
-        let summary = &snapshot.session_memory.turns[index];
-        (
-            std::cmp::Reverse(retrieved_turn_ids.contains(&summary.turn_id)),
-            std::cmp::Reverse(relevance_score(query, summary)),
-            std::cmp::Reverse(summary.source_sequence),
-        )
-    });
-    let mut size =
-        MessageSize::of(std::iter::once(&snapshot.system_message()).chain(current_messages))?;
-    let mut selected = BTreeSet::new();
-    let mut event_ids = Vec::new();
-    for index in indices {
-        let summary = &snapshot.session_memory.turns[index];
-        let turn_size = MessageSize::of(&render_turn(summary))?;
-        if !size.plus(turn_size).fits(tools_bytes, limits, budget) {
-            continue;
-        }
-        size = size.plus(turn_size);
-        selected.insert(summary.summary_id.clone());
-        if summary.renders_verbatim() {
-            event_ids.extend(summary.message_event_ids.iter().cloned());
-        } else {
-            event_ids.extend(summary.source_event_ids.iter().cloned());
-        }
-    }
-    snapshot.recent_messages = render_selected_turns(&snapshot.session_memory, &selected)
-        .into_iter()
-        .chain(current_messages.iter().cloned())
-        .collect();
-    let summary_ids = snapshot
-        .session_memory
-        .turns
-        .iter()
-        .filter(|summary| selected.contains(&summary.summary_id) && !summary.renders_verbatim())
-        .map(|summary| summary.summary_id.clone())
-        .collect();
-    Ok((event_ids, summary_ids))
-}
-
-fn render_selected_turns(
-    projection: &SessionProjection,
-    selected_ids: &BTreeSet<String>,
-) -> Vec<Message> {
-    projection
-        .turns
-        .iter()
-        .filter(|summary| selected_ids.contains(&summary.summary_id))
-        .flat_map(render_turn)
-        .collect()
-}
-
-fn render_turn(summary: &crate::context::TurnSummary) -> [Message; 2] {
-    [
-        Message::User {
-            text: summary.user_request.clone(),
-        },
-        Message::Assistant {
-            reasoning: String::new(),
-            text: if summary.renders_verbatim() {
-                summary.assistant_replies[0].clone()
-            } else {
-                json!({
-                    "turn_summary": {
-                        "status": summary.status,
-                        "assistant_replies": summary.assistant_replies,
-                        "actions": summary.actions,
-                    }
-                })
-                .to_string()
-            },
-            tool_calls: vec![],
-        },
-    ]
-}
-
-fn relevance_score(query: &str, summary: &crate::context::TurnSummary) -> usize {
-    // Identifier fragments must not make an unrelated ID look like a lexical match.
-    let terms: BTreeSet<_> = query
-        .split(|character: char| {
-            !character.is_alphanumeric() && !matches!(character, '_' | '-' | '.' | ':' | '/')
-        })
-        .map(|term| term.trim_matches(|character| matches!(character, '.' | ':' | '/')))
-        .filter(|term| term.chars().count() >= 3 && term.chars().all(char::is_alphabetic))
-        .map(str::to_lowercase)
-        .collect();
-    terms
-        .iter()
-        .filter(|term| summary.search_text.contains(term.as_str()))
-        .count()
-}
-
-/// The message count and serialized size of a message list. Sizes add up, so trial selections
-/// are measured without rendering the list again.
-#[derive(Clone, Copy, Default)]
-struct MessageSize {
-    count: usize,
-    /// Serialized bytes of the messages, without the array brackets or separators.
-    element_bytes: usize,
-}
-
-impl MessageSize {
-    fn of<'a>(messages: impl IntoIterator<Item = &'a Message>) -> Result<Self, AgentError> {
-        let mut size = Self::default();
-        for message in messages {
-            size.count += 1;
-            size.element_bytes += serde_json::to_vec(message)
-                .map_err(|error| AgentError::new("internal", error.to_string()))?
-                .len();
-        }
-        Ok(size)
-    }
-
-    fn plus(self, other: Self) -> Self {
-        Self {
-            count: self.count + other.count,
-            element_bytes: self.element_bytes + other.element_bytes,
-        }
-    }
-
-    /// Serialized bytes of the whole list, as `serde_json` writes it: brackets and a comma between
-    /// elements.
-    fn array_bytes(self) -> usize {
-        2 + self.element_bytes + self.count.saturating_sub(1)
-    }
-
-    /// Calibrated input-token estimate counting the serialized tool definitions.
-    fn tokens(self, tools_bytes: usize, budget: &ContextBudgetState) -> usize {
-        budget.estimate_tokens(self.array_bytes().saturating_add(tools_bytes))
-    }
-
-    fn fits(self, tools_bytes: usize, limits: &AgentLimits, budget: &ContextBudgetState) -> bool {
-        self.tokens(tools_bytes, budget) <= budget.effective_input_tokens(limits)
-    }
-}
-
-/// Replaces large tool results in `messages` with compact stubs (preserving tool-call/result
-/// pairing) until at least `target_reduction_bytes` have been reclaimed. Prefers pruning tool
-/// results before the trailing tool-result group first, falling back to the newest group only if
-/// still needed.
-fn prune_tool_outputs(messages: &mut [Message], target_reduction_bytes: usize) -> bool {
+/// Returns the JSON tool result and the updated index of the active response's first item.
+fn apply_manage_context(
+    transcript: &mut Vec<InputItem>,
+    active_start: usize,
+    action: &str,
+    summary: Option<&str>,
+) -> Result<(Json, usize), AgentError> {
     const MIN_PRUNABLE_BYTES: usize = 200;
-    let mut trailing_start = messages.len();
-    while trailing_start > 0 && matches!(messages[trailing_start - 1], Message::Tool { .. }) {
-        trailing_start -= 1;
-    }
-    let mut reclaimed = 0usize;
-    let mut pruned_any = false;
-    let ranges = [0..trailing_start, trailing_start..messages.len()];
-    for range in ranges {
-        for message in &mut messages[range] {
-            if reclaimed >= target_reduction_bytes {
-                return pruned_any;
-            }
-            let Message::Tool { result, .. } = message else {
-                continue;
-            };
-            if result.get("pruned").and_then(Json::as_bool) == Some(true) {
-                continue;
-            }
-            let original_bytes = serde_json::to_vec(result).map_or(0, |bytes| bytes.len());
-            if original_bytes <= MIN_PRUNABLE_BYTES {
-                continue;
-            }
-            let stub = json!({
-                "pruned": true,
-                "original_bytes": original_bytes,
-                "note": "tool output pruned to fit context budget"
-            });
-            let stub_bytes = serde_json::to_vec(&stub).map_or(0, |bytes| bytes.len());
-            if original_bytes > stub_bytes {
-                *result = stub;
-                reclaimed = reclaimed.saturating_add(original_bytes - stub_bytes);
-                pruned_any = true;
-            }
+    let prefix_end = active_start.min(transcript.len());
+    let (removed_items, new_start) = match action {
+        "compact" => {
+            let summary = summary
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .ok_or_else(|| {
+                    AgentError::new(
+                        "invalid_arguments",
+                        "manage_context action 'compact' requires a non-empty summary",
+                    )
+                })?;
+            transcript.splice(
+                ..prefix_end,
+                std::iter::once(InputItem::user(format!("[Context summary]\n{summary}"))),
+            );
+            (prefix_end, 1)
         }
-    }
-    pruned_any
-}
-
-/// Whether `error` is a provider rejection caused by exceeding the model's context length.
-fn is_context_overflow_error(error: &AgentError) -> bool {
-    let is_invalid = error
-        .details
-        .as_ref()
-        .and_then(|details| details.get("class"))
-        .and_then(Json::as_str)
-        == Some("InvalidRequest");
-    if !is_invalid {
-        return false;
-    }
-    let msg = error.message.to_lowercase();
-    [
-        "context length",
-        "context_length",
-        "maximum context",
-        "too many tokens",
-        "token limit",
-        "prompt is too long",
-        "exceeds the context",
-    ]
-    .iter()
-    .any(|needle| msg.contains(needle))
-}
-
-/// Checks the tool-call protocol providers require: every assistant message with tool calls is
-/// immediately followed by exactly one result per call ID, with nothing interleaved, and no
-/// result appears without its call.
-fn tool_pairs_are_complete(messages: &[Message]) -> bool {
-    let mut pending = BTreeSet::new();
-    for message in messages {
-        match message {
-            Message::Assistant { tool_calls, .. } if !tool_calls.is_empty() => {
-                if !pending.is_empty() {
-                    return false;
+        "prune_tool_outputs" => {
+            let mut pruned = 0usize;
+            for item in &mut transcript[..prefix_end] {
+                let InputItem::FunctionCallOutput { output, .. } = item else {
+                    continue;
+                };
+                if output.len() <= MIN_PRUNABLE_BYTES {
+                    continue;
                 }
-                for call in tool_calls {
-                    if call.id.is_empty() || !pending.insert(call.id.as_str()) {
-                        return false;
-                    }
+                if let Ok(parsed) = serde_json::from_str::<Json>(output)
+                    && parsed.get("pruned").and_then(Json::as_bool) == Some(true)
+                {
+                    continue;
                 }
+                let original_bytes = output.len();
+                *output = json!({
+                    "pruned": true,
+                    "original_bytes": original_bytes
+                })
+                .to_string();
+                pruned += 1;
             }
-            Message::Tool { call_id, .. } => {
-                if !pending.remove(call_id.as_str()) {
-                    return false;
-                }
-            }
-            _ if !pending.is_empty() => return false,
-            _ => {}
+            (pruned, prefix_end)
         }
-    }
-    pending.is_empty()
+        "reset" => {
+            transcript.drain(..prefix_end);
+            (prefix_end, 0)
+        }
+        other => {
+            return Err(AgentError::new(
+                "invalid_arguments",
+                format!("unsupported manage_context action: {other}"),
+            ));
+        }
+    };
+    let estimated_bytes = serde_json::to_vec(transcript).map_or(0, |bytes| bytes.len());
+    Ok((
+        json!({
+            "action": action,
+            "removed_items": removed_items,
+            "remaining_items": transcript.len(),
+            "estimated_bytes": estimated_bytes,
+        }),
+        new_start,
+    ))
 }
 
-// Replays a session's event log into the inspection transcript.
-
-#[derive(Deserialize)]
-struct StoredTurnCompletion {
-    status: TurnStatus,
-    error: Option<AgentError>,
-    model_calls: usize,
-    actions: usize,
-    repairs: usize,
-    usage: Usage,
+fn request_summary(record: &RequestRecord) -> Json {
+    json!({
+        "request_id": record.request_id,
+        "capability_id": record.capability_id,
+        "status": record.status,
+        "progress": record.progress,
+        "approval_message": record.approval_message,
+    })
 }
 
-/// Journal payload for `TurnCompleted`; its shape must match `StoredTurnCompletion`.
+/// Journal payload for `TurnCompleted`.
 fn completion_payload(turn: &TurnRecord) -> Json {
     json!({
         "status": turn.status,
@@ -2762,222 +2224,6 @@ fn completion_payload(turn: &TurnRecord) -> Json {
     })
 }
 
-#[derive(Deserialize)]
-struct StoredMessage {
-    message_id: String,
-    content: String,
-    /// Recorded for assistant messages only; user messages are always complete.
-    completed: Option<bool>,
-}
-
-#[derive(Deserialize)]
-struct StoredProposal {
-    message_id: String,
-    action_id: String,
-    name: String,
-    arguments: Json,
-}
-
-#[derive(Deserialize)]
-struct StoredActionCompletion {
-    action_id: String,
-    state: String,
-    result: Json,
-}
-
-/// The inspection transcript rebuilt one event at a time. Capability actions take their state and
-/// result from the request records: [`link_request`](Self::link_request) applies each record's
-/// current state as the record changes.
-#[derive(Clone, Debug)]
-pub(crate) struct ConversationReplay {
-    conversation: Conversation,
-    turn_positions: BTreeMap<String, usize>,
-    action_turns: BTreeMap<String, usize>,
-}
-
-impl ConversationReplay {
-    pub fn new(session_id: &str) -> Self {
-        Self {
-            conversation: Conversation::new(session_id),
-            turn_positions: BTreeMap::new(),
-            action_turns: BTreeMap::new(),
-        }
-    }
-
-    pub fn turns(&self) -> &VecDeque<TurnRecord> {
-        &self.conversation.turns
-    }
-
-    pub fn turn_position(&self, turn_id: &str) -> Option<usize> {
-        self.turn_positions.get(turn_id).copied()
-    }
-
-    /// Applies one event and returns the index of the turn it changed, if any.
-    pub fn apply(&mut self, event: &SessionEvent) -> Result<Option<usize>, SessionError> {
-        let invalid = |message: &str| {
-            SessionError::InvalidHistory(format!(
-                "{} ({:?}): {message}",
-                event.event_id, event.event_type
-            ))
-        };
-        match event.event_type {
-            SessionEventType::TurnStarted => {
-                let turn_id = event
-                    .turn_id
-                    .clone()
-                    .ok_or_else(|| invalid("missing turn ID"))?;
-                if self.turn_positions.contains_key(&turn_id) {
-                    return Err(invalid("duplicate turn ID"));
-                }
-                let index = self.conversation.turns.len();
-                self.turn_positions.insert(turn_id.clone(), index);
-                self.conversation.turns.push_back(TurnRecord {
-                    turn_id,
-                    status: TurnStatus::Running,
-                    state: TurnState::Thinking,
-                    messages: Vec::new(),
-                    model_calls: 0,
-                    actions: 0,
-                    repairs: 0,
-                    usage: Usage::default(),
-                    error: None,
-                });
-                Ok(Some(index))
-            }
-            SessionEventType::UserMessage | SessionEventType::AssistantMessage => {
-                let message: StoredMessage = stored_payload(event)?;
-                let assistant = event.event_type == SessionEventType::AssistantMessage;
-                let completed = match message.completed {
-                    Some(completed) => completed,
-                    None if !assistant => true,
-                    None => return Err(invalid("missing completion flag")),
-                };
-                let index = self.turn_index(event)?;
-                let turn = &mut self.conversation.turns[index];
-                if turn
-                    .messages
-                    .iter()
-                    .any(|existing| existing.message_id == message.message_id)
-                {
-                    return Err(invalid("duplicate message ID"));
-                }
-                turn.messages.push(TranscriptMessage {
-                    message_id: message.message_id,
-                    role: if assistant { "assistant" } else { "user" }.into(),
-                    text: message.content,
-                    reasoning: String::new(),
-                    actions: Vec::new(),
-                    completed,
-                });
-                Ok(Some(index))
-            }
-            SessionEventType::CapabilityProposed => {
-                let proposal: StoredProposal = stored_payload(event)?;
-                let index = self.turn_index(event)?;
-                let turn = &mut self.conversation.turns[index];
-                if find_action(turn, &proposal.action_id).is_some() {
-                    return Err(invalid("duplicate action ID"));
-                }
-                let message = turn
-                    .messages
-                    .iter_mut()
-                    .find(|message| message.message_id == proposal.message_id)
-                    .ok_or_else(|| invalid("unknown assistant message"))?;
-                self.action_turns
-                    .entry(proposal.action_id.clone())
-                    .or_insert(index);
-                message.actions.push(ActionCard {
-                    action_id: proposal.action_id,
-                    name: proposal.name,
-                    arguments_summary: bounded_summary(&proposal.arguments),
-                    state: "proposed".into(),
-                    request_id: None,
-                    result: None,
-                });
-                Ok(Some(index))
-            }
-            SessionEventType::ActionCompleted => {
-                let completion: StoredActionCompletion = stored_payload(event)?;
-                let index = self.turn_index(event)?;
-                let action =
-                    find_action(&mut self.conversation.turns[index], &completion.action_id)
-                        .ok_or_else(|| invalid("unknown action"))?;
-                action.state = completion.state;
-                action.result = Some(completion.result);
-                Ok(Some(index))
-            }
-            SessionEventType::TurnCompleted => {
-                let completion: StoredTurnCompletion = stored_payload(event)?;
-                if completion.status == TurnStatus::Running {
-                    return Err(invalid("a completed turn cannot be running"));
-                }
-                let index = self.turn_index(event)?;
-                let turn = &mut self.conversation.turns[index];
-                turn.status = completion.status;
-                turn.state = TurnState::Finished;
-                turn.error = completion.error;
-                turn.model_calls = completion.model_calls;
-                turn.actions = completion.actions;
-                turn.repairs = completion.repairs;
-                turn.usage = completion.usage;
-                Ok(Some(index))
-            }
-            _ => Ok(None),
-        }
-    }
-
-    /// Copies a changed request record onto the action that caused it, and returns the index of
-    /// that action's turn. Requests without a causing action change nothing.
-    pub fn link_request(&mut self, record: &RequestRecord) -> Result<Option<usize>, SessionError> {
-        let Some(action_id) = &record.causation_id else {
-            return Ok(None);
-        };
-        let unknown = || {
-            SessionError::InvalidHistory(format!(
-                "{} was caused by unknown action {action_id}",
-                record.request_id
-            ))
-        };
-        let index = self
-            .action_turns
-            .get(action_id)
-            .copied()
-            .ok_or_else(unknown)?;
-        let action =
-            find_action(&mut self.conversation.turns[index], action_id).ok_or_else(unknown)?;
-        action.request_id = Some(record.request_id.clone());
-        action.state = record.status.as_str().into();
-        action.result = (!record.status.is_outstanding()).then(|| request_result(record));
-        Ok(Some(index))
-    }
-
-    fn turn_index(&self, event: &SessionEvent) -> Result<usize, SessionError> {
-        let turn_id = event.turn_id.as_deref().unwrap_or_default();
-        self.turn_positions.get(turn_id).copied().ok_or_else(|| {
-            SessionError::InvalidHistory(format!(
-                "{} ({:?}) belongs to no started turn",
-                event.event_id, event.event_type
-            ))
-        })
-    }
-}
-
-fn stored_payload<T: serde::de::DeserializeOwned>(event: &SessionEvent) -> Result<T, SessionError> {
-    serde_json::from_value(event.payload.clone()).map_err(|error| {
-        SessionError::InvalidHistory(format!(
-            "{} ({:?}) has an invalid payload: {error}",
-            event.event_id, event.event_type
-        ))
-    })
-}
-
-fn find_action<'a>(turn: &'a mut TurnRecord, action_id: &str) -> Option<&'a mut ActionCard> {
-    turn.messages
-        .iter_mut()
-        .flat_map(|message| &mut message.actions)
-        .find(|action| action.action_id == action_id)
-}
-
 fn parse_args<T: serde::de::DeserializeOwned>(value: &Json) -> Result<T, AgentError> {
     serde_json::from_value(value.clone())
         .map_err(|error| AgentError::new("invalid_arguments", error.to_string()))
@@ -2985,25 +2231,6 @@ fn parse_args<T: serde::de::DeserializeOwned>(value: &Json) -> Result<T, AgentEr
 
 /// Maps broker failures to error codes. The code decides what the turn does next: `cancelled`
 /// and `session_history` end it, while the others are returned to the model as action errors.
-/// Applies the journal events the projection has not seen yet, and returns its current view.
-fn catch_up(
-    journal: &SessionJournal,
-    session_id: &str,
-    projection: &Mutex<ProjectionState>,
-    policies: &BTreeMap<String, ContextPolicy>,
-) -> Result<Arc<SessionProjection>, AgentError> {
-    let mut projection = projection
-        .lock()
-        .map_err(|_| AgentError::new("internal", "projection lock poisoned"))?;
-    let events = journal
-        .shared_history(session_id, projection.last_sequence() + 1)
-        .map_err(journal_error)?;
-    for event in &events {
-        projection.apply(event, policies).map_err(journal_error)?;
-    }
-    Ok(projection.view())
-}
-
 fn publish_error(error: PublishError) -> AgentError {
     let code = match &error {
         PublishError::Invalid(_) => "invalid_arguments",
@@ -3080,258 +2307,78 @@ fn lifecycle(name: &str, summary: Json) -> (EventData, Option<Json>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::broker::{RequestRecord, RequestStatus};
-    use crate::capability::CapabilityDescriptor;
-    use crate::context::{
-        CONTEXT_SCHEMA_VERSION, ContextManifest, OperationAggregate, SessionOverview, event_ranges,
-    };
-    use crate::model::ToolCall;
-    use crate::time::Timestamp;
-    use serde_json::Value as Json;
 
-    use crate::session::event_id_for;
-
-    #[test]
-    fn large_aggregate_keeps_provenance_without_consuming_model_budget() {
-        let source_event_ids: Vec<_> = (1..=10_000).map(event_id_for).collect();
-        let aggregate = OperationAggregate {
-            capability_id: "test.echo".into(),
-            policy: ContextPolicy::Aggregate,
-            invocation_count: 5_000,
-            completed_count: 4_999,
-            failed_count: 1,
-            other_count: 0,
-            latest_request_id: "request_5000".into(),
-            latest_status: RequestStatus::Completed,
-            latest_result: Some(json!({"text": "last"})),
-            source_event_ids: source_event_ids.clone(),
-        };
-        let limits = AgentLimits {
-            max_context_tokens: 16_000,
-            ..AgentLimits::default()
-        };
-        assert!(serde_json::to_vec(&aggregate).unwrap().len() > limits.max_context_tokens * 4);
-        let timestamp = Timestamp::from_unix_ms(1_000);
-        let pending = RequestRecord {
-            request_id: "request_pending".into(),
-            session_id: "session_test".into(),
-            turn_id: Some("turn_2".into()),
-            capability_id: "test.echo".into(),
-            capability_version: "1".into(),
-            input: json!({}),
-            correlation_id: "turn_2".into(),
-            causation_id: None,
-            status: RequestStatus::Running,
-            host_operation_id: None,
-            approval_message: None,
-            progress: None,
-            output: None,
-            error: None,
-            cancel_reason: None,
-            late: false,
-            created_at: timestamp,
-            deadline: timestamp,
-            updated_at: timestamp,
-        };
-        let mut snapshot = ContextSnapshot {
-            instructions: "test instructions".into(),
-            capabilities: vec![CapabilityDescriptor {
-                id: "test.echo".into(),
-                version: "1".into(),
-                description: "Echo test data".into(),
-                input_schema: json!({"type": "object"}),
-                ..CapabilityDescriptor::default()
-            }],
-            session_memory: Arc::new(SessionProjection {
-                session_id: "session_test".into(),
-                last_sequence: 10_000,
-                overview: SessionOverview {
-                    turn_count: 2,
-                    completed_turn_count: 1,
-                    failed_turn_count: 0,
-                    active_turn_ids: vec!["turn_2".into()],
-                    request_count: 5_001,
-                    unresolved_request_count: 1,
-                    latest_user_request: None,
-                },
-                turns: Vec::new(),
-                operation_aggregates: vec![aggregate],
-                unresolved_requests: Vec::new(),
-                event_index: Vec::new(),
-                checkpoint: None,
-                identifier_turns: Default::default(),
-            }),
-            recent_messages: vec![Message::User {
-                text: "current request".into(),
-            }],
-            relevant_operations: Vec::new(),
-            pending_requests: vec![pending],
-            manifest: ContextManifest {
-                context_id: "context_1".into(),
-                session_id: "session_test".into(),
-                included_event_ranges: Vec::new(),
-                summary_ids: Vec::new(),
-                capability_catalogue_version: 1,
-                estimated_input_tokens: 0,
-                context_schema_version: CONTEXT_SCHEMA_VERSION,
+    fn sample_transcript() -> (Vec<InputItem>, usize) {
+        let items = vec![
+            InputItem::user("first task"),
+            InputItem::FunctionCall {
+                call_id: "call_old".into(),
+                name: "workflow__get_state".into(),
+                arguments: "{}".into(),
             },
-        };
-        let policies = BTreeMap::from([("test.echo".to_owned(), ContextPolicy::Aggregate)]);
-        let budget = ContextBudgetState::default();
-        let (included, summary_ids) =
-            select_operation_context(&mut snapshot, 256, &limits, &budget, &policies).unwrap();
-        assert_eq!(included, source_event_ids);
-        assert_eq!(event_ranges(&included), vec![[1, 10_000]]);
-        assert_eq!(summary_ids, vec!["operation_aggregate_test.echo"]);
-        let messages = snapshot.messages();
-        assert!(
-            MessageSize::of(&messages)
-                .unwrap()
-                .fits(256, &limits, &budget)
-        );
-        let Message::System { text } = &messages[0] else {
-            panic!("system message expected");
-        };
-        for expected in [
-            "test instructions",
-            "Echo test data",
-            "request_pending",
-            "2 turns, 1 completed",
-        ] {
-            assert!(text.contains(expected), "{expected}: {text}");
-        }
-        let operation: Json = serde_json::from_str(
-            text.split_once("\nDeterministic operation history: ")
-                .unwrap()
-                .1,
-        )
-        .unwrap();
-        assert_eq!(
-            operation,
-            json!({
-                "capability_id": "test.echo",
-                "policy": "aggregate",
-                "invocation_count": 5_000,
-                "completed_count": 4_999,
-                "failed_count": 1,
-                "other_count": 0,
-                "latest_request_id": "request_5000",
-                "latest_status": "completed",
-                "latest_result": {"text": "last"},
-            })
-        );
-        assert!(!text.contains("source_event_ids"));
-        assert!(!text.contains(&event_id_for(1)));
+            InputItem::function_call_output("call_old", &json!({"data": "x".repeat(500)})),
+            InputItem::assistant("done with first task"),
+            InputItem::user("second task"),
+            // Active model response starts at index 5.
+            InputItem::FunctionCall {
+                call_id: "call_active".into(),
+                name: "manage_context".into(),
+                arguments: "{}".into(),
+            },
+        ];
+        (items, 5)
     }
 
     #[test]
-    fn context_accepts_complete_tool_pairs_and_rejects_orphans() {
-        let calls = vec![
-            ToolCall {
-                id: "call_1".into(),
-                name: "test__one".into(),
-                arguments: json!({}),
-            },
-            ToolCall {
-                id: "call_2".into(),
-                name: "test__two".into(),
-                arguments: json!({}),
-            },
-        ];
-        let valid = vec![
-            Message::System {
-                text: "instructions".into(),
-            },
-            Message::Assistant {
-                text: String::new(),
-                reasoning: String::new(),
-                tool_calls: calls,
-            },
-            Message::Tool {
-                call_id: "call_1".into(),
-                result: json!({"ok": true}),
-            },
-            Message::Tool {
-                call_id: "call_2".into(),
-                result: json!({"ok": true}),
-            },
-            Message::Assistant {
-                text: "done".into(),
-                reasoning: String::new(),
-                tool_calls: vec![],
-            },
-        ];
-        assert!(tool_pairs_are_complete(&valid));
-        assert!(!tool_pairs_are_complete(&valid[..3]));
+    fn manage_context_compact_replaces_prefix_and_preserves_active_response() {
+        let (mut items, active_start) = sample_transcript();
+        let (result, new_start) =
+            apply_manage_context(&mut items, active_start, "compact", Some("kept state")).unwrap();
+        assert_eq!(result["action"], "compact");
+        assert_eq!(result["removed_items"], 5);
+        assert_eq!(new_start, 1);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0], InputItem::user("[Context summary]\nkept state"));
+        assert!(matches!(
+            &items[1],
+            InputItem::FunctionCall { call_id, .. } if call_id == "call_active"
+        ));
     }
 
     #[test]
-    fn message_size_matches_the_serialized_array() {
-        let messages = [
-            Message::System {
-                text: "instructions".into(),
-            },
-            Message::User {
-                text: "hello \"quoted\"".into(),
-            },
-            Message::Tool {
-                call_id: "call_1".into(),
-                result: json!({"ok": true}),
-            },
-        ];
-        let budget = ContextBudgetState::default();
-        for count in 0..=messages.len() {
-            let serialized = serde_json::to_vec(&messages[..count]).unwrap().len();
-            let size = MessageSize::of(&messages[..count]).unwrap();
-            assert_eq!(size.array_bytes(), serialized);
-            assert_eq!(size.tokens(7, &budget), (serialized + 7).div_ceil(4));
-        }
+    fn manage_context_compact_rejects_blank_summary() {
+        let (mut items, active_start) = sample_transcript();
+        let err =
+            apply_manage_context(&mut items, active_start, "compact", Some("   ")).unwrap_err();
+        assert_eq!(err.code, "invalid_arguments");
     }
 
     #[test]
-    fn context_budget_calibrates_ratio_from_usage_and_shrinks_cap() {
-        let budget = ContextBudgetState::default();
-        assert_eq!(budget.estimate_tokens(400), 100);
-        // Simulate denser CJK/JSON text where 400 bytes took 200 tokens (2.0 bytes/token).
-        for _ in 0..10 {
-            budget.record_usage(400, 200);
-        }
-        assert!(budget.estimate_tokens(400) >= 180);
-        budget.shrink_cap(2_000);
-        let limits = AgentLimits {
-            max_context_tokens: 10_000,
-            reserved_output_tokens: 0,
-            ..AgentLimits::default()
+    fn manage_context_prune_tool_outputs_strips_only_large_earlier_outputs() {
+        let (mut items, active_start) = sample_transcript();
+        let (result, new_start) =
+            apply_manage_context(&mut items, active_start, "prune_tool_outputs", None).unwrap();
+        assert_eq!(result["removed_items"], 1);
+        assert_eq!(new_start, active_start);
+        let InputItem::FunctionCallOutput { output, .. } = &items[2] else {
+            panic!("expected function_call_output");
         };
-        assert_eq!(budget.effective_input_tokens(&limits), 1_500);
+        let parsed: Json = serde_json::from_str(output).unwrap();
+        assert_eq!(parsed["pruned"], true);
+        assert!(parsed["original_bytes"].as_u64().unwrap() > 500);
     }
 
     #[test]
-    fn prune_tool_outputs_replaces_older_large_results_before_newest_group() {
-        let mut messages = vec![
-            Message::User { text: "go".into() },
-            Message::Tool {
-                call_id: "old".into(),
-                result: json!({"data": "a".repeat(2_000)}),
-            },
-            Message::Assistant {
-                text: String::new(),
-                reasoning: String::new(),
-                tool_calls: vec![],
-            },
-            Message::Tool {
-                call_id: "recent".into(),
-                result: json!({"data": "b".repeat(2_000)}),
-            },
-        ];
-        assert!(prune_tool_outputs(&mut messages, 1_500));
-        let Message::Tool { result: old, .. } = &messages[1] else {
-            panic!("expected tool message");
-        };
-        let Message::Tool { result: recent, .. } = &messages[3] else {
-            panic!("expected tool message");
-        };
-        assert_eq!(old["pruned"], true);
-        assert!(recent.get("pruned").is_none());
+    fn manage_context_reset_clears_prefix_and_preserves_active_response() {
+        let (mut items, active_start) = sample_transcript();
+        let (result, new_start) =
+            apply_manage_context(&mut items, active_start, "reset", None).unwrap();
+        assert_eq!(result["removed_items"], 5);
+        assert_eq!(new_start, 0);
+        assert_eq!(items.len(), 1);
+        assert!(matches!(
+            &items[0],
+            InputItem::FunctionCall { call_id, .. } if call_id == "call_active"
+        ));
     }
 }

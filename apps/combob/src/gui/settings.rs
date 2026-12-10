@@ -51,8 +51,6 @@ struct SettingsDraft {
     request_timeout_secs: String,
     turn_timeout_secs: String,
     host_request_timeout_secs: String,
-    compaction_threshold_percent: String,
-    reserved_output_tokens: String,
     max_provider_retries: String,
     session_instructions: String,
     ollama: ProviderDraft,
@@ -82,10 +80,6 @@ impl SettingsDraft {
             request_timeout_secs: optional_to_string(config.agent.request_timeout_secs),
             turn_timeout_secs: optional_to_string(config.agent.turn_timeout_secs),
             host_request_timeout_secs: optional_to_string(config.agent.host_request_timeout_secs),
-            compaction_threshold_percent: optional_to_string(
-                config.agent.compaction_threshold_percent,
-            ),
-            reserved_output_tokens: optional_to_string(config.agent.reserved_output_tokens),
             max_provider_retries: optional_to_string(config.agent.max_provider_retries),
             session_instructions: config
                 .agent
@@ -105,16 +99,6 @@ impl SettingsDraft {
     }
 
     fn to_config(&self) -> Result<AppConfig, String> {
-        let compaction_threshold = parse_optional(
-            &self.compaction_threshold_percent,
-            "Compaction threshold (%)",
-        )?;
-        if let Some(percent) = compaction_threshold
-            && !(1..=100).contains(&percent)
-        {
-            return Err("Compaction threshold (%) must be between 1 and 100.".into());
-        }
-
         let mut models = BTreeMap::new();
         for model in &self.models {
             let pattern = model.pattern.trim();
@@ -149,11 +133,6 @@ impl SettingsDraft {
                     &self.host_request_timeout_secs,
                     "Host request timeout (seconds)",
                 )?,
-                compaction_threshold_percent: compaction_threshold,
-                reserved_output_tokens: parse_optional(
-                    &self.reserved_output_tokens,
-                    "Reserved output tokens",
-                )?,
                 max_provider_retries: parse_optional(
                     &self.max_provider_retries,
                     "Provider retries",
@@ -184,7 +163,6 @@ struct ProviderDraft {
     timeout_secs: String,
     max_response_bytes: String,
     default_model: String,
-    context_window: String,
     max_output_tokens: String,
     temperature: String,
 }
@@ -197,7 +175,6 @@ impl ProviderDraft {
             timeout_secs: optional_to_string(config.timeout_secs),
             max_response_bytes: optional_to_string(config.max_response_bytes),
             default_model: config.default_model.clone().unwrap_or_default(),
-            context_window: optional_to_string(config.context_window),
             max_output_tokens: optional_to_string(config.max_output_tokens),
             temperature: optional_to_string(config.temperature),
         }
@@ -210,7 +187,6 @@ impl ProviderDraft {
             timeout_secs: parse_optional(&self.timeout_secs, "Provider timeout (seconds)")?,
             max_response_bytes: parse_optional(&self.max_response_bytes, "Maximum response bytes")?,
             default_model: optional_text(&self.default_model),
-            context_window: parse_optional(&self.context_window, "Context window")?,
             max_output_tokens: parse_optional(&self.max_output_tokens, "Maximum output tokens")?,
             temperature: parse_optional(&self.temperature, "Temperature")?,
         })
@@ -219,7 +195,6 @@ impl ProviderDraft {
 
 struct ModelDraft {
     pattern: String,
-    context_window: String,
     max_output_tokens: String,
     temperature: String,
 }
@@ -228,7 +203,6 @@ impl ModelDraft {
     fn from_config(pattern: &str, config: &ModelSettings) -> Self {
         Self {
             pattern: pattern.to_owned(),
-            context_window: optional_to_string(config.context_window),
             max_output_tokens: optional_to_string(config.max_output_tokens),
             temperature: optional_to_string(config.temperature),
         }
@@ -236,7 +210,6 @@ impl ModelDraft {
 
     fn to_config(&self) -> Result<ModelSettings, String> {
         Ok(ModelSettings {
-            context_window: parse_optional(&self.context_window, "Model context window")?,
             max_output_tokens: parse_optional(
                 &self.max_output_tokens,
                 "Model maximum output tokens",
@@ -450,16 +423,6 @@ impl Settings {
                     );
                     text_setting(
                         ui,
-                        localized!("Compaction threshold (%)", "压缩阈值（%）"),
-                        &mut draft.compaction_threshold_percent,
-                    );
-                    text_setting(
-                        ui,
-                        localized!("Reserved output tokens", "保留输出令牌数"),
-                        &mut draft.reserved_output_tokens,
-                    );
-                    text_setting(
-                        ui,
                         localized!("Provider retries", "提供商重试次数"),
                         &mut draft.max_provider_retries,
                     );
@@ -521,11 +484,6 @@ impl Settings {
                     );
                     text_setting(
                         ui,
-                        localized!("Context window", "上下文窗口"),
-                        &mut draft.context_window,
-                    );
-                    text_setting(
-                        ui,
                         localized!("Maximum output tokens", "最大输出令牌数"),
                         &mut draft.max_output_tokens,
                     );
@@ -562,11 +520,6 @@ impl Settings {
                                 settings_grid(ui, "model-settings", |ui| {
                                     text_setting(
                                         ui,
-                                        localized!("Context window", "上下文窗口"),
-                                        &mut model.context_window,
-                                    );
-                                    text_setting(
-                                        ui,
                                         localized!("Maximum output tokens", "最大输出令牌数"),
                                         &mut model.max_output_tokens,
                                     );
@@ -589,7 +542,6 @@ impl Settings {
                 {
                     draft.models.push(ModelDraft {
                         pattern: String::new(),
-                        context_window: String::new(),
                         max_output_tokens: String::new(),
                         temperature: String::new(),
                     });
@@ -664,7 +616,6 @@ mod tests {
             [agent]
             max_model_calls = 20
             turn_timeout_secs = 60
-            compaction_threshold_percent = 70
             session_instructions = "Keep answers concise."
 
             [providers.openai]
@@ -675,7 +626,6 @@ mod tests {
             temperature = 0.4
 
             [models."test-*"]
-            context_window = 32768
             max_output_tokens = 2048
             "#,
         )
@@ -686,20 +636,10 @@ mod tests {
         assert_eq!(restored.app.language.as_deref(), Some("zh"));
         assert_eq!(restored.agent.max_model_calls, Some(20));
         assert_eq!(restored.agent.turn_timeout_secs, Some(60));
-        assert_eq!(restored.agent.compaction_threshold_percent, Some(70));
         assert_eq!(
             restored.providers.openai.api_key_env.as_deref(),
             Some("TEST_OPENAI_KEY")
         );
         assert_eq!(restored.models["test-*"].max_output_tokens, Some(2048));
-    }
-
-    #[test]
-    fn settings_draft_rejects_invalid_compaction_threshold() {
-        let mut draft = SettingsDraft::from_config(&AppConfig::default());
-        draft.compaction_threshold_percent = "101".into();
-
-        let error = draft.to_config().unwrap_err();
-        assert!(error.contains("between 1 and 100"));
     }
 }

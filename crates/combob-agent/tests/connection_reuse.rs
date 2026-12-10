@@ -12,7 +12,12 @@ use combob_agent::model::GenerationSettings;
 use combob_agent::providers::{OllamaConfig, OllamaProvider};
 use combob_agent::runtime::{Runtime, RuntimeConfig};
 
-const SSE: &str = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+const SSE: &str = concat!(
+    "event: response.output_text.delta\n",
+    "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n\n",
+    "event: response.completed\n",
+    "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n"
+);
 
 fn read_request_line(stream: &mut TcpStream) -> Option<String> {
     let mut head = Vec::new();

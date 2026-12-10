@@ -39,45 +39,62 @@ pub struct ToolCall {
     pub arguments: Json,
 }
 
-/// One entry of the conversation sent to a model.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum Message {
-    /// Instructions that frame the conversation.
-    System {
-        text: String,
-    },
-    User {
-        text: String,
-    },
-    /// A previous model reply, including any tool calls it made.
-    Assistant {
-        text: String,
-        /// Reasoning to send back to a provider that needs it; empty otherwise.
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        reasoning: String,
-        tool_calls: Vec<ToolCall>,
-    },
-    /// The outcome of one tool call, answering the [`ToolCall`] with the same ID.
-    Tool {
+/// One item in the Responses API `input` array sent to a model.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum InputItem {
+    /// A user or assistant message in the conversation.
+    Message { role: String, content: String },
+    /// A tool call previously issued by the model.
+    FunctionCall {
         call_id: String,
-        result: Json,
+        name: String,
+        /// JSON-encoded object string, as required by the Responses API.
+        arguments: String,
+    },
+    /// The outcome of one tool call, answering the [`FunctionCall`](Self::FunctionCall) with the
+    /// same `call_id`.
+    FunctionCallOutput { call_id: String, output: String },
+    /// A provider-native reasoning item preserved verbatim from an earlier response.
+    Reasoning {
+        #[serde(flatten)]
+        fields: serde_json::Map<String, Json>,
     },
 }
 
-/// How much a provider needs its own earlier reasoning returned while a turn's tool loop runs.
-///
-/// Reasoning is only ever replayed within the current turn. It is never persisted, and earlier
-/// turns are rebuilt from the session log without it.
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ReasoningReplay {
-    /// The provider does not use returned reasoning, or hides it.
-    #[default]
-    Never,
-    /// Returned reasoning improves results but its absence is not an error.
-    Optional,
-    /// The provider rejects tool-call messages whose reasoning is not returned.
-    Required,
+impl InputItem {
+    /// Builds a user message item.
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::Message {
+            role: "user".into(),
+            content: text.into(),
+        }
+    }
+
+    /// Builds an assistant message item.
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self::Message {
+            role: "assistant".into(),
+            content: text.into(),
+        }
+    }
+
+    /// Builds a function-call item from a [`ToolCall`].
+    pub fn function_call(call: &ToolCall) -> Self {
+        Self::FunctionCall {
+            call_id: call.id.clone(),
+            name: call.name.clone(),
+            arguments: call.arguments.to_string(),
+        }
+    }
+
+    /// Builds a function-call output item from a JSON result.
+    pub fn function_call_output(call_id: impl Into<String>, result: &Json) -> Self {
+        Self::FunctionCallOutput {
+            call_id: call_id.into(),
+            output: result.to_string(),
+        }
+    }
 }
 
 /// Sampling and length controls for one request. `None` leaves the choice to the provider.
@@ -90,12 +107,15 @@ pub struct GenerationSettings {
     pub max_output_tokens: Option<u32>,
 }
 
-/// A normalized, provider-neutral request to generate the next assistant message.
+/// A normalized, provider-neutral Responses API request to generate the next assistant turn.
 #[derive(Clone)]
 pub struct ModelRequest {
     /// Model to generate with. Bundled adapters reject an empty name.
     pub model: String,
-    pub messages: Vec<Message>,
+    /// System/developer instructions sent in the Responses API `instructions` field.
+    pub instructions: String,
+    /// Ordered conversation items sent in the Responses API `input` array.
+    pub input: Vec<InputItem>,
     pub tools: Vec<ToolDefinition>,
     pub generation: GenerationSettings,
     /// Cancelling it must end the stream with a `Cancelled` error. A stream observes the token
@@ -120,7 +140,12 @@ pub struct ModelResponse {
     pub reasoning: String,
     /// Only complete calls whose arguments parsed; never derived from the text.
     pub tool_calls: Vec<ToolCall>,
-    /// The provider's own finish reason, such as `stop` or `tool_calls`.
+    /// Provider-native reasoning items returned in `response.output`, preserved verbatim in the
+    /// transcript for subsequent calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_items: Vec<InputItem>,
+    /// The provider's own finish status or incomplete reason, such as `completed` or
+    /// `max_output_tokens`.
     pub finish_reason: String,
     /// `None` when the provider did not report usage.
     pub usage: Option<Usage>,
@@ -238,17 +263,12 @@ pub trait ModelProvider: Send + Sync {
     /// Construction must not perform I/O or block; connecting happens when the stream is first
     /// polled. Invalid settings are reported here as `InvalidRequest` errors.
     fn stream(&self, request: ModelRequest) -> Result<Box<dyn ModelStream>, ModelError>;
-    /// Reasoning that `stream` should receive in `Message::Assistant` during a turn's tool loop.
-    /// The agent keeps it in memory only when this is not `Never`.
-    fn reasoning_replay(&self) -> ReasoningReplay {
-        ReasoningReplay::Never
-    }
     /// Lists the model IDs the provider currently serves, for hosts that offer a model picker.
     ///
     /// Bundled adapters block the calling thread on network I/O, so hosts should not call it from
     /// a UI loop. An adapter that cannot list its models returns `None`. The backend may list
-    /// models that cannot serve this adapter's chat requests, so hosts should let users choose
-    /// rather than selecting an entry automatically.
+    /// models that cannot serve Responses API requests, so hosts should let users choose rather
+    /// than selecting an entry automatically.
     fn models(&self) -> Result<Option<Vec<String>>, ModelError> {
         Ok(None)
     }
@@ -257,13 +277,6 @@ pub trait ModelProvider: Send + Sync {
     ///
     /// May block the calling thread on network I/O, so hosts should not call it from a UI loop.
     fn check(&self, _model: &str) -> Result<Option<ProviderStatus>, ModelError> {
-        Ok(None)
-    }
-    /// Queries the provider for `model`'s context window in tokens, or `None` when the provider
-    /// does not expose context-length metadata.
-    ///
-    /// May block the calling thread on network I/O, so hosts should not call it from a UI loop.
-    fn model_context_window(&self, _model: &str) -> Result<Option<usize>, ModelError> {
         Ok(None)
     }
 }

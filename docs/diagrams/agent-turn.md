@@ -11,8 +11,8 @@ sequenceDiagram
     Agent-->>Host: TurnHandle
     Agent->>Inspector: turn.started, message.user
     loop Within model, action, repair, and time budgets
-        Agent->>Agent: Build bounded context with catalogue and pending requests
-        Agent->>Provider: stream(messages, tools, cancellation, timeout)
+        Agent->>Agent: Snapshot session Responses API transcript
+        Agent->>Provider: stream(instructions, input, tools, cancellation, timeout)
         Provider-->>Agent: Text and reasoning deltas, tool fragments
         Agent->>Inspector: Partial transcript and deltas
         Provider-->>Agent: Authoritative completed response
@@ -21,14 +21,18 @@ sequenceDiagram
             Agent->>Inspector: action.proposed
             alt Unknown tool or invalid arguments
                 Agent->>Inspector: action.updated(failed), agent.repair
-                Agent->>Agent: Add tool-result feedback
+                Agent->>Agent: Append function_call_output feedback
+            else Built-in tool (manage_context, describe_capability, list_pending_requests)
+                Agent->>Agent: Apply built-in action (e.g. compact/prune/reset earlier transcript)
+                Agent->>Inspector: action.updated(succeeded, result)
+                Agent->>Agent: Append function_call_output result
             else Capability tool
                 Agent->>Broker: Publish request
                 Agent->>Inspector: action.updated(published, request_id)
                 Agent->>Broker: Wait until the host settles it
                 Broker-->>Agent: Completed, rejected, failed, cancelled, or timed out
                 Agent->>Inspector: action.updated(status, result)
-                Agent->>Agent: Add bounded tool-result feedback and count repair unless completed
+                Agent->>Agent: Append function_call_output feedback and count repair unless completed
             end
         else Reply with no action
             Agent->>Agent: Finish turn
