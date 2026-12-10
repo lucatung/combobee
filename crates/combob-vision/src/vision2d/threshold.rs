@@ -9,7 +9,7 @@ use std::fmt;
 
 use crate::color::{GrayscaleStandard, grayscale};
 use crate::dispatch_image;
-use crate::image::{Image, Sample};
+use crate::image::{Image, Sample, SampleType};
 
 /// Why a threshold or masking operation could not run.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -196,10 +196,23 @@ pub fn adaptive(
     Ok(Image::new(image.width(), image.height(), 1, mask).expect("dimensions match source image"))
 }
 
-/// Inverts every sample relative to its sample type's nominal maximum (`max - x`).
+/// Inverts integer samples across their type range and float samples across their observed range.
 pub fn invert(image: &Image) -> Image {
-    let nominal = image.sample_type().nominal_range().1;
-    dispatch_image!(image, buf: T => buf.map(|value| T::from_f64(nominal - value.to_f64())).into())
+    let range = match image.sample_type() {
+        SampleType::U8 => Some((0.0, u8::MAX as f64)),
+        SampleType::U16 => Some((0.0, u16::MAX as f64)),
+        SampleType::U32 => Some((0.0, u32::MAX as f64)),
+        SampleType::I8 => Some((i8::MIN as f64, i8::MAX as f64)),
+        SampleType::I16 => Some((i16::MIN as f64, i16::MAX as f64)),
+        SampleType::I32 => Some((i32::MIN as f64, i32::MAX as f64)),
+        SampleType::F32 | SampleType::F64 => image.finite_sample_range(),
+    };
+    let Some((low, high)) = range else {
+        return image.clone();
+    };
+    dispatch_image!(image, buf: T => {
+        buf.map(|value| T::from_f64(low + high - value.to_f64())).into()
+    })
 }
 
 /// Keeps pixels of `image` where the first channel of `mask` is non-zero, and sets all other
@@ -276,5 +289,19 @@ mod tests {
         let mask = Image::new(2, 1, 1, vec![0u8, 255]).unwrap();
         let out = apply_mask(&img, &mask).unwrap();
         assert_eq!(out.as_slice::<u8>().unwrap(), &[0, 0, 0, 40, 50, 60]);
+    }
+
+    #[test]
+    fn invert_preserves_signed_endpoints() {
+        let img = Image::new(3, 1, 1, vec![i8::MIN, -1, i8::MAX]).unwrap();
+        let inverted = invert(&img);
+        assert_eq!(inverted.as_slice::<i8>(), Some(&[127, 0, -128][..]));
+    }
+
+    #[test]
+    fn invert_uses_the_observed_float_range() {
+        let img = Image::new(3, 1, 1, vec![100.0f32, 200.0, 300.0]).unwrap();
+        let inverted = invert(&img);
+        assert_eq!(inverted.as_slice::<f32>(), Some(&[300.0, 200.0, 100.0][..]));
     }
 }

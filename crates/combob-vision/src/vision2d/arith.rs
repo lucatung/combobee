@@ -1,13 +1,13 @@
-//! Per-pixel arithmetic and bitwise logic operations between two [`Image`]s.
+//! Per-sample arithmetic, bitwise logic, blending, and normalization over [`Image`]s.
 //!
-//! Both inputs must have the same width, height, and channel count. Output keeps the first
-//! image's [`SampleType`](crate::image::SampleType) with standard rounding and saturation.
+//! Binary operations require matching shapes and keep the first image's
+//! [`SampleType`](crate::image::SampleType). Normalization can select an output sample type.
 
 use std::error::Error;
 use std::fmt;
 
 use crate::dispatch_image;
-use crate::image::{Image, ImageBuf, Sample};
+use crate::image::{Image, ImageBuf, Sample, SampleType};
 
 /// A per-sample binary operation between two images.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -19,6 +19,19 @@ pub enum BinaryOp {
     BitAnd,
     BitOr,
     BitXor,
+}
+
+/// The norm used to scale an image with [`normalize`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NormType {
+    /// Linearly maps the smallest and largest sample to `alpha` and `beta`.
+    MinMax,
+    /// Scales the sum of absolute samples to `alpha`.
+    L1,
+    /// Scales the Euclidean norm to `alpha`.
+    L2,
+    /// Scales the largest absolute sample to `alpha`.
+    Inf,
 }
 
 /// Why an arithmetic or logic operation could not run.
@@ -45,6 +58,149 @@ impl fmt::Display for ArithError {
 }
 
 impl Error for ArithError {}
+
+/// Why an image could not be normalized.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NormalizeError {
+    /// `alpha` or a range bound required by the selected norm is not finite.
+    InvalidParameter(&'static str),
+    /// A sample is NaN or infinite.
+    NonFiniteSample,
+}
+
+impl fmt::Display for NormalizeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidParameter(message) => f.write_str(message),
+            Self::NonFiniteSample => f.write_str("cannot normalize non-finite samples"),
+        }
+    }
+}
+
+impl Error for NormalizeError {}
+
+/// Scales all samples to the requested range or norm.
+///
+/// [`NormType::MinMax`] maps the smallest sample to `alpha` and the largest to `beta`.
+/// Other modes scale the corresponding norm to `alpha`; `beta` is ignored for those modes.
+/// A constant image remains unchanged for [`NormType::MinMax`] and becomes zero for the other
+/// modes. The result is converted to `output_type` using the
+/// [sample conversion rules](crate::image#sample-conversion).
+///
+/// # Errors
+///
+/// Fails with [`NormalizeError::InvalidParameter`] when a value used by `norm_type` is not
+/// finite, or with [`NormalizeError::NonFiniteSample`] when the image contains NaN or infinity.
+pub fn normalize(
+    image: &Image,
+    alpha: f64,
+    beta: f64,
+    norm_type: NormType,
+    output_type: SampleType,
+) -> Result<Image, NormalizeError> {
+    if !alpha.is_finite() {
+        return Err(NormalizeError::InvalidParameter("alpha must be finite"));
+    }
+    if norm_type == NormType::MinMax && !beta.is_finite() {
+        return Err(NormalizeError::InvalidParameter("beta must be finite"));
+    }
+
+    let samples: Vec<f64> = dispatch_image!(image, buf => {
+        buf.as_slice().iter().map(|value| value.to_f64()).collect()
+    });
+    if samples.iter().any(|value| !value.is_finite()) {
+        return Err(NormalizeError::NonFiniteSample);
+    }
+
+    let mut normalized = samples;
+    match norm_type {
+        NormType::MinMax => {
+            let min = normalized.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = normalized.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            if min == max {
+                normalized.fill(min);
+            } else {
+                let magnitude = min.abs().max(max.abs());
+                for value in &mut normalized {
+                    let ratio = (*value / magnitude - min / magnitude)
+                        / (max / magnitude - min / magnitude);
+                    *value = alpha * (1.0 - ratio) + beta * ratio;
+                }
+            }
+        }
+        NormType::L1 => {
+            let max = normalized
+                .iter()
+                .fold(0.0_f64, |max, value| max.max(value.abs()));
+            if max == 0.0 {
+                normalized.fill(0.0);
+            } else {
+                let scaled_sum: f64 = normalized.iter().map(|value| (value / max).abs()).sum();
+                let scale = alpha / scaled_sum;
+                for value in &mut normalized {
+                    *value = (*value / max) * scale;
+                }
+            }
+        }
+        NormType::L2 => {
+            let max = normalized
+                .iter()
+                .fold(0.0_f64, |max, value| max.max(value.abs()));
+            if max == 0.0 {
+                normalized.fill(0.0);
+            } else {
+                let scaled_sum: f64 = normalized
+                    .iter()
+                    .map(|value| {
+                        let value = value / max;
+                        value * value
+                    })
+                    .sum();
+                let scale = alpha / scaled_sum.sqrt();
+                for value in &mut normalized {
+                    *value = (*value / max) * scale;
+                }
+            }
+        }
+        NormType::Inf => {
+            let max = normalized
+                .iter()
+                .fold(0.0_f64, |max, value| max.max(value.abs()));
+            if max == 0.0 {
+                normalized.fill(0.0);
+            } else {
+                for value in &mut normalized {
+                    *value = (*value / max) * alpha;
+                }
+            }
+        }
+    }
+
+    let convert = |samples: Vec<f64>| {
+        macro_rules! output {
+            ($type:ty) => {
+                Image::new(
+                    image.width(),
+                    image.height(),
+                    image.channels(),
+                    samples.into_iter().map(<$type>::from_f64).collect(),
+                )
+                .expect("normalization preserves the image dimensions")
+            };
+        }
+        match output_type {
+            SampleType::U8 => output!(u8),
+            SampleType::U16 => output!(u16),
+            SampleType::U32 => output!(u32),
+            SampleType::I8 => output!(i8),
+            SampleType::I16 => output!(i16),
+            SampleType::I32 => output!(i32),
+            SampleType::F32 => output!(f32),
+            SampleType::F64 => output!(f64),
+        }
+    };
+    Ok(convert(normalized))
+}
 
 /// Applies a per-sample binary operation `op` to `a` and `b`.
 ///
@@ -137,5 +293,62 @@ mod tests {
         let b = Image::new(2, 1, 1, vec![100u8, 100]).unwrap();
         let mixed = blend(&a, &b, 0.25).unwrap();
         assert_eq!(mixed.as_slice::<u8>().unwrap(), &[75, 125]);
+    }
+
+    #[test]
+    fn normalization_supports_norms_and_output_types() {
+        let image = Image::new(2, 2, 1, vec![-3.0f64, 0.0, 3.0, 4.0]).unwrap();
+
+        let min_max = normalize(&image, 0.0, 1.0, NormType::MinMax, SampleType::F32).unwrap();
+        assert_eq!(
+            min_max.as_slice::<f32>(),
+            Some(&[0.0, 3.0 / 7.0, 6.0 / 7.0, 1.0][..])
+        );
+
+        let l1 = normalize(&image, 10.0, 0.0, NormType::L1, SampleType::F64).unwrap();
+        assert_eq!(l1.as_slice::<f64>().unwrap().iter().sum::<f64>().abs(), 4.0);
+        assert_eq!(
+            l1.as_slice::<f64>()
+                .unwrap()
+                .iter()
+                .map(|value| value.abs())
+                .sum::<f64>(),
+            10.0
+        );
+
+        let l2 = normalize(&image, 2.0, 0.0, NormType::L2, SampleType::F64).unwrap();
+        assert!(
+            (l2.as_slice::<f64>()
+                .unwrap()
+                .iter()
+                .map(|v| v * v)
+                .sum::<f64>()
+                .sqrt()
+                - 2.0)
+                .abs()
+                < 1e-12
+        );
+
+        let inf = normalize(&image, 8.0, 0.0, NormType::Inf, SampleType::F64).unwrap();
+        assert_eq!(
+            inf.as_slice::<f64>()
+                .unwrap()
+                .iter()
+                .fold(0.0_f64, |max, value| max.max(value.abs())),
+            8.0
+        );
+    }
+
+    #[test]
+    fn normalization_reverses_ranges_and_rejects_non_finite_input() {
+        let image = Image::new(2, 1, 2, vec![0u16, 10, 20, 30]).unwrap();
+        let output = normalize(&image, 255.0, 0.0, NormType::MinMax, SampleType::U8).unwrap();
+        assert_eq!(output.as_slice::<u8>(), Some(&[255, 170, 85, 0][..]));
+
+        let invalid = Image::new(1, 1, 1, vec![f32::NAN]).unwrap();
+        assert_eq!(
+            normalize(&invalid, 0.0, 1.0, NormType::MinMax, SampleType::F32),
+            Err(NormalizeError::NonFiniteSample)
+        );
     }
 }

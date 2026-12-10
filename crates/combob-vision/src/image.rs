@@ -102,22 +102,6 @@ impl SampleType {
     pub const fn is_integer(self) -> bool {
         !matches!(self, Self::F32 | Self::F64)
     }
-
-    /// The values that span the type's intensity scale from black to white, as `(low, high)`: the
-    /// whole range of an integer type, and `0.0` to `1.0` for floating point.
-    ///
-    /// Floating-point samples may lie outside their nominal range.
-    pub const fn nominal_range(self) -> (f64, f64) {
-        match self {
-            Self::U8 => (0.0, u8::MAX as f64),
-            Self::U16 => (0.0, u16::MAX as f64),
-            Self::U32 => (0.0, u32::MAX as f64),
-            Self::I8 => (i8::MIN as f64, i8::MAX as f64),
-            Self::I16 => (i16::MIN as f64, i16::MAX as f64),
-            Self::I32 => (i32::MIN as f64, i32::MAX as f64),
-            Self::F32 | Self::F64 => (0.0, 1.0),
-        }
-    }
 }
 
 impl fmt::Display for SampleType {
@@ -627,6 +611,21 @@ impl Image {
         dispatch_image!(self, _buf: T => T::TYPE)
     }
 
+    /// The smallest and largest finite samples in the image, or `None` when none are finite.
+    pub fn finite_sample_range(&self) -> Option<(f64, f64)> {
+        dispatch_image!(self, buf => {
+            buf
+                .as_slice()
+                .iter()
+                .map(|value| value.to_f64())
+                .filter(|value| value.is_finite())
+                .fold(None, |range: Option<(f64, f64)>, value| Some(match range {
+                    Some((low, high)) => (low.min(value), high.max(value)),
+                    None => (value, value),
+                }))
+        })
+    }
+
     /// The typed buffer, or `None` when the image stores samples of another type.
     pub fn as_buf<T: Sample>(&self) -> Option<&ImageBuf<T>> {
         T::buf_of(self)
@@ -729,8 +728,7 @@ impl<T: Sample> From<ImageBuf<T>> for Image {
 ///
 /// let image = Image::new(2, 1, 1, vec![10u8, 200]).unwrap();
 /// let inverted: Image = dispatch_image!(&image, buf: T => {
-///     let (_, white) = T::TYPE.nominal_range();
-///     buf.map(|value| T::from_f64(white - value.to_f64())).into()
+///     buf.map(|value| T::from_f64(255.0 - value.to_f64())).into()
 /// });
 /// assert_eq!(inverted.as_slice::<u8>(), Some(&[245, 55][..]));
 /// ```
@@ -1133,6 +1131,15 @@ mod tests {
     }
 
     #[test]
+    fn observes_finite_float_sample_ranges() {
+        let image = Image::new(3, 1, 1, vec![100.0f32, 750.0, f32::NAN]).unwrap();
+        assert_eq!(image.finite_sample_range(), Some((100.0, 750.0)));
+
+        let invalid = Image::new(1, 1, 1, vec![f64::INFINITY]).unwrap();
+        assert_eq!(invalid.finite_sample_range(), None);
+    }
+
+    #[test]
     #[should_panic(expected = "channel 3 is outside an image with 3 channels")]
     fn reading_a_missing_channel_panics() {
         Image::zeros(2, 2, 3, SampleType::U8).unwrap().get(0, 0, 3);
@@ -1370,7 +1377,5 @@ mod tests {
         }
         assert_eq!(SampleType::I16.to_string(), "i16");
         assert_eq!(SampleType::from_name("U8"), None);
-        assert_eq!(SampleType::I8.nominal_range(), (-128.0, 127.0));
-        assert_eq!(SampleType::F64.nominal_range(), (0.0, 1.0));
     }
 }

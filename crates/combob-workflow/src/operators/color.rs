@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use combob_utils::i18n::LocalizedText;
 
+use combob_vision::arith::{NormType, normalize};
 use combob_vision::color::{self, GrayscaleStandard};
 
 use crate::data::{Payload, PortDef, PortType};
@@ -172,8 +173,8 @@ pub(super) const OPERATORS: &[Operator] = &[
         title: LocalizedText::new("Normalize", "归一化"),
         category: Category::Color,
         description: LocalizedText::new(
-            "Linearly rescales each channel's [min, max] range to [out_min, out_max].",
-            "将每个通道的 [min, max] 范围线性缩放到 [out_min, out_max]。",
+            "Linearly rescales the image's [min, max] range to [out_min, out_max].",
+            "将图像的 [min, max] 范围线性缩放到 [out_min, out_max]。",
         ),
         inputs: &IMAGE_IN,
         outputs: &IMAGE_OUT,
@@ -384,10 +385,13 @@ fn run_convert_type(params: &Params, inputs: &[&Payload]) -> Result<Vec<Payload>
 }
 
 fn run_normalize(params: &Params, inputs: &[&Payload]) -> Result<Vec<Payload>, String> {
-    let out = color::normalize(
-        input_image(inputs, 0)?,
+    let image = input_image(inputs, 0)?;
+    let out = normalize(
+        image,
         params.float("out_min"),
         params.float("out_max"),
+        NormType::MinMax,
+        image.sample_type(),
     )
     .map_err(|e| e.to_string())?;
     Ok(vec![Payload::Image(Arc::new(out))])

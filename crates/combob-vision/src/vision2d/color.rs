@@ -7,7 +7,7 @@ use std::error::Error;
 use std::fmt;
 
 use crate::dispatch_image;
-use crate::image::{Image, Sample};
+use crate::image::{Image, Sample, SampleType};
 
 /// Method for converting RGB to grayscale.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -84,8 +84,8 @@ pub fn grayscale(image: &Image, standard: GrayscaleStandard) -> Result<Image, Co
 /// Converts a 3- or 4-channel RGB image to a 3-channel `f32` HSV image.
 ///
 /// Output channels are Hue in `[0.0, 360.0)`, Saturation in `[0.0, 1.0]`, and Value in `[0.0, 1.0]`.
-/// Integer inputs are scaled by their sample-type maximum (`255.0` for `u8`, `65535.0` for `u16`,
-/// etc.); floating-point inputs are assumed to be in `[0.0, 1.0]`.
+/// Integer inputs are scaled from their type's full range to `[0.0, 1.0]`. Floating-point inputs
+/// are scaled from their finite observed range.
 ///
 /// # Errors
 ///
@@ -97,14 +97,16 @@ pub fn rgb_to_hsv(image: &Image) -> Result<Image, ColorError> {
             actual: image.channels(),
         });
     }
-    let scale = 1.0 / image.sample_type().nominal_range().1;
+    let (low, high) = processing_range(image)
+        .ok_or_else(|| ColorError::InvalidParam("input image has no finite samples".into()))?;
+    let scale = 1.0 / (high - low);
     let planes = image.channel_planes();
     let pixels = image.width() as usize * image.height() as usize;
     let mut out = vec![0.0f32; pixels * 3];
     for (i, ((&pr, &pg), &pb)) in planes[0].iter().zip(&planes[1]).zip(&planes[2]).enumerate() {
-        let r = (pr * scale).clamp(0.0, 1.0);
-        let g = (pg * scale).clamp(0.0, 1.0);
-        let b = (pb * scale).clamp(0.0, 1.0);
+        let r = ((pr - low) * scale).clamp(0.0, 1.0);
+        let g = ((pg - low) * scale).clamp(0.0, 1.0);
+        let b = ((pb - low) * scale).clamp(0.0, 1.0);
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
         let delta = max - min;
@@ -233,69 +235,30 @@ pub fn merge_channels(images: &[&Image]) -> Result<Image, ColorError> {
     })
 }
 
-/// Linearly rescales each channel's `[min, max]` range to `[out_min, out_max]`.
-///
-/// Constant channels are filled with `out_min`.
+/// Applies gamma correction over the integer type range or the observed floating-point range.
 ///
 /// # Errors
 ///
-/// Fails with [`ColorError::InvalidParam`] when `out_min` or `out_max` is non-finite or
-/// `out_min >= out_max`.
-pub fn normalize(image: &Image, out_min: f64, out_max: f64) -> Result<Image, ColorError> {
-    if !out_min.is_finite() || !out_max.is_finite() || out_min >= out_max {
-        return Err(ColorError::InvalidParam(
-            "output range must be finite with min < max".into(),
-        ));
-    }
-    let planes = image
-        .channel_planes()
-        .into_iter()
-        .map(|mut plane| {
-            let mut min = f64::INFINITY;
-            let mut max = f64::NEG_INFINITY;
-            for &v in &plane {
-                if v < min {
-                    min = v;
-                }
-                if v > max {
-                    max = v;
-                }
-            }
-            let span = max - min;
-            if span <= 1e-12 {
-                plane.fill(out_min);
-            } else {
-                let scale = (out_max - out_min) / span;
-                for v in &mut plane {
-                    *v = out_min + (*v - min) * scale;
-                }
-            }
-            plane
-        })
-        .collect();
-    Ok(image.with_channel_planes(planes))
-}
-
-/// Applies gamma correction `max * (x / max)^gamma` per channel.
-///
-/// # Errors
-///
-/// Fails with [`ColorError::InvalidParam`] when `gamma_val` is not finite and greater than zero.
+/// Fails with [`ColorError::InvalidParam`] when `gamma_val` is not finite or is not positive.
 pub fn gamma(image: &Image, gamma_val: f64) -> Result<Image, ColorError> {
     if !gamma_val.is_finite() || gamma_val <= 0.0 {
         return Err(ColorError::InvalidParam(
             "gamma must be finite and greater than 0".into(),
         ));
     }
-    let nominal = image.sample_type().nominal_range().1;
-    let inv = 1.0 / nominal;
+    let (low, high) = processing_range(image)
+        .ok_or_else(|| ColorError::InvalidParam("input image has no finite samples".into()))?;
+    if high == low {
+        return Ok(image.clone());
+    }
+    let span = high - low;
     let planes = image
         .channel_planes()
         .into_iter()
         .map(|mut plane| {
             for v in &mut plane {
-                let norm = (*v * inv).clamp(0.0, 1.0);
-                *v = norm.powf(gamma_val) * nominal;
+                let norm = ((*v - low) / span).clamp(0.0, 1.0);
+                *v = low + norm.powf(gamma_val) * span;
             }
             plane
         })
@@ -305,11 +268,13 @@ pub fn gamma(image: &Image, gamma_val: f64) -> Result<Image, ColorError> {
 
 /// Equalizes each channel's intensity histogram using a 256-bin CDF mapping.
 pub fn hist_equalize(image: &Image) -> Image {
-    let nominal = image.sample_type().nominal_range().1;
+    let Some(range) = processing_range(image) else {
+        return image.clone();
+    };
     let planes = image
         .channel_planes()
         .into_iter()
-        .map(|plane| equalize_plane(&plane, nominal))
+        .map(|plane| equalize_plane(&plane, range))
         .collect();
     image.with_channel_planes(planes)
 }
@@ -340,20 +305,39 @@ pub fn clahe(
     let height = image.height() as usize;
     let gx = (grid_x as usize).min(width);
     let gy = (grid_y as usize).min(height);
-    let nominal = image.sample_type().nominal_range().1;
+    let range = processing_range(image)
+        .ok_or_else(|| ColorError::InvalidParam("input image has no finite samples".into()))?;
     let planes = image
         .channel_planes()
         .into_iter()
-        .map(|plane| clahe_plane(&plane, width, height, gx, gy, clip_limit, nominal))
+        .map(|plane| clahe_plane(&plane, width, height, gx, gy, clip_limit, range))
         .collect();
     Ok(image.with_channel_planes(planes))
 }
 
-fn value_to_bin(v: f64, nominal: f64) -> usize {
-    ((v / nominal).clamp(0.0, 1.0) * 255.0).round() as usize
+fn processing_range(image: &Image) -> Option<(f64, f64)> {
+    match image.sample_type() {
+        SampleType::U8 => Some((0.0, u8::MAX as f64)),
+        SampleType::U16 => Some((0.0, u16::MAX as f64)),
+        SampleType::U32 => Some((0.0, u32::MAX as f64)),
+        SampleType::I8 => Some((i8::MIN as f64, i8::MAX as f64)),
+        SampleType::I16 => Some((i16::MIN as f64, i16::MAX as f64)),
+        SampleType::I32 => Some((i32::MIN as f64, i32::MAX as f64)),
+        SampleType::F32 | SampleType::F64 => image.finite_sample_range(),
+    }
 }
 
-fn build_lut(hist: &[u32; 256], total: u32, nominal: f64) -> [f64; 256] {
+fn value_to_bin(v: f64, (low, high): (f64, f64)) -> usize {
+    if high == low {
+        return 0;
+    }
+    (((v - low) / (high - low)).clamp(0.0, 1.0) * 255.0).round() as usize
+}
+
+fn build_lut(hist: &[u32; 256], total: u32, (low, high): (f64, f64)) -> [f64; 256] {
+    if high == low {
+        return [low; 256];
+    }
     let mut cdf = [0u32; 256];
     let mut acc = 0u32;
     let mut first_non_zero = None;
@@ -369,24 +353,21 @@ fn build_lut(hist: &[u32; 256], total: u32, nominal: f64) -> [f64; 256] {
     let mut lut = [0.0; 256];
     for i in 0..256 {
         lut[i] = if denom == 0 {
-            (i as f64 / 255.0) * nominal
+            low + (i as f64 / 255.0) * (high - low)
         } else {
-            (cdf[i].saturating_sub(min_cdf) as f64 / denom as f64) * nominal
+            low + (cdf[i].saturating_sub(min_cdf) as f64 / denom as f64) * (high - low)
         };
     }
     lut
 }
 
-fn equalize_plane(plane: &[f64], nominal: f64) -> Vec<f64> {
+fn equalize_plane(plane: &[f64], range: (f64, f64)) -> Vec<f64> {
     let mut hist = [0u32; 256];
     for &v in plane {
-        hist[value_to_bin(v, nominal)] += 1;
+        hist[value_to_bin(v, range)] += 1;
     }
-    let lut = build_lut(&hist, plane.len() as u32, nominal);
-    plane
-        .iter()
-        .map(|&v| lut[value_to_bin(v, nominal)])
-        .collect()
+    let lut = build_lut(&hist, plane.len() as u32, range);
+    plane.iter().map(|&v| lut[value_to_bin(v, range)]).collect()
 }
 
 fn clahe_plane(
@@ -396,7 +377,7 @@ fn clahe_plane(
     gx: usize,
     gy: usize,
     clip_limit: f64,
-    nominal: f64,
+    range: (f64, f64),
 ) -> Vec<f64> {
     let tile_w = width as f64 / gx as f64;
     let tile_h = height as f64 / gy as f64;
@@ -420,7 +401,7 @@ fn clahe_plane(
             let mut count = 0u32;
             for y in y0..y1 {
                 for x in x0..x1 {
-                    hist[value_to_bin(plane[y * width + x], nominal)] += 1;
+                    hist[value_to_bin(plane[y * width + x], range)] += 1;
                     count += 1;
                 }
             }
@@ -437,7 +418,7 @@ fn clahe_plane(
             for (i, bin) in hist.iter_mut().enumerate() {
                 *bin += add_each + u32::from(i < rem);
             }
-            luts[ty * gx + tx] = build_lut(&hist, count, nominal);
+            luts[ty * gx + tx] = build_lut(&hist, count, range);
         }
     }
 
@@ -452,7 +433,7 @@ fn clahe_plane(
             let tx0 = (fx.floor() as isize).clamp(0, gx as isize - 1) as usize;
             let tx1 = (tx0 + 1).min(gx - 1);
             let wx = (fx - tx0 as f64).clamp(0.0, 1.0);
-            let bin = value_to_bin(plane[y * width + x], nominal);
+            let bin = value_to_bin(plane[y * width + x], range);
             let v00 = luts[ty0 * gx + tx0][bin];
             let v10 = luts[ty0 * gx + tx1][bin];
             let v01 = luts[ty1 * gx + tx0][bin];
@@ -535,11 +516,30 @@ mod tests {
     }
 
     #[test]
-    fn normalize_stretches_contrast_to_requested_range() {
-        let img = Image::new(2, 1, 1, vec![50u8, 150]).unwrap();
-        let norm = normalize(&img, 0.0, 255.0).unwrap();
-        assert_eq!(norm.get(0, 0, 0), 0.0);
-        assert_eq!(norm.get(1, 0, 0), 255.0);
+    fn signed_samples_use_the_full_intensity_range() {
+        let img = Image::new(2, 1, 3, vec![-128i8; 3].into_iter().chain([0; 3]).collect()).unwrap();
+        let hsv = rgb_to_hsv(&img).unwrap();
+        assert_eq!(hsv.get(0, 0, 2), 0.0);
+        assert!((hsv.get(1, 0, 2) - 128.0 / 255.0).abs() < 1e-6);
+
+        let corrected = gamma(&img, 1.0).unwrap();
+        assert_eq!(corrected, img);
+    }
+
+    #[test]
+    fn floating_point_adjustments_use_the_observed_range() {
+        let gray = Image::new(3, 1, 1, vec![1000.0f32, 2000.0, 3000.0]).unwrap();
+        assert_eq!(
+            gamma(&gray, 2.0).unwrap().as_slice::<f32>(),
+            Some(&[1000.0, 1500.0, 3000.0][..])
+        );
+
+        let rgb = Image::new(2, 1, 3, vec![2000.0f32, 0.0, 0.0, 0.0, 2000.0, 0.0]).unwrap();
+        let hsv = rgb_to_hsv(&rgb).unwrap();
+        assert_eq!(
+            hsv.as_slice::<f32>(),
+            Some(&[0.0, 1.0, 1.0, 120.0, 1.0, 1.0][..])
+        );
     }
 
     #[test]

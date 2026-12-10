@@ -1,15 +1,15 @@
 //! Turning images into something to look at: display pixels, thumbnails, and statistics.
 //!
 //! Images keep their own sample type, so showing one means choosing how sample values map to the
-//! 0 to 255 levels of a screen: [`DisplayRange::Full`] maps the whole range of the sample type and
-//! keeps a value's brightness independent of its neighbours, while [`DisplayRange::Auto`] stretches
-//! the range present in the image. One or two channels display as gray, three or more as RGB, and
-//! alpha is never blended.
+//! 0 to 255 levels of a screen: [`DisplayRange::Full`] uses the representable range of integer
+//! types and the finite sample range of floating-point images, while [`DisplayRange::Auto`]
+//! stretches the range present in the image. One or two channels display as gray, three or more as
+//! RGB, and alpha is never blended.
 //!
 //! These helpers only read samples, so they cost nothing for a host that never displays an image.
 
 use crate::dispatch_image;
-use crate::image::{Image, Sample};
+use crate::image::{Image, Sample, SampleType};
 
 /// How sample values map to display levels. See the [module documentation](self).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -50,20 +50,19 @@ pub struct Histogram {
 
 /// Converts `image` to display pixels at full resolution.
 pub fn to_rgba(image: &Image, range: DisplayRange) -> Rgba {
-    let full = image.sample_type().nominal_range();
+    let full = full_display_range(image);
     let (low, high) = match range {
         DisplayRange::Full => full,
-        DisplayRange::Auto => {
-            let (low, high) = dispatch_image!(image, buf => {
-                buf.as_slice().iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
-                    let value = value.to_f64();
-                    (low.min(value), high.max(value))
-                })
-            });
-            if high > low { (low, high) } else { full }
-        }
+        DisplayRange::Auto => match image.finite_sample_range() {
+            Some((low, high)) if high > low => (low, high),
+            _ => full,
+        },
     };
-    let scale = 255.0 / (high - low);
+    let scale = if high > low {
+        255.0 / (high - low)
+    } else {
+        0.0
+    };
     let channels = image.channels() as usize;
     let pixels = image.width() as usize * image.height() as usize;
     let mut out = vec![255u8; pixels * 4];
@@ -98,8 +97,12 @@ pub fn thumbnail(image: &Image, max_side: u32) -> Rgba {
     let scale = (f64::from(max_side) / f64::from(longest)).min(1.0);
     let width = ((f64::from(image.width()) * scale).round() as u32).max(1);
     let height = ((f64::from(image.height()) * scale).round() as u32).max(1);
-    let (low, high) = image.sample_type().nominal_range();
-    let factor = 255.0 / (high - low);
+    let (low, high) = full_display_range(image);
+    let factor = if high > low {
+        255.0 / (high - low)
+    } else {
+        0.0
+    };
     let level =
         |x: u32, y: u32, channel: u32| u8::from_f64((image.get(x, y, channel) - low) * factor);
     let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
@@ -182,6 +185,18 @@ pub fn histogram(image: &Image, channel: u32, bins: usize) -> Histogram {
     })
 }
 
+fn full_display_range(image: &Image) -> (f64, f64) {
+    match image.sample_type() {
+        SampleType::U8 => (0.0, u8::MAX as f64),
+        SampleType::U16 => (0.0, u16::MAX as f64),
+        SampleType::U32 => (0.0, u32::MAX as f64),
+        SampleType::I8 => (i8::MIN as f64, i8::MAX as f64),
+        SampleType::I16 => (i16::MIN as f64, i16::MAX as f64),
+        SampleType::I32 => (i32::MIN as f64, i32::MAX as f64),
+        SampleType::F32 | SampleType::F64 => image.finite_sample_range().unwrap_or((0.0, 1.0)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +245,17 @@ mod tests {
             (float.pixels[0], float.pixels[4], float.pixels[8]),
             (0, 128, 255)
         );
+    }
+
+    #[test]
+    fn floating_point_display_uses_observed_tiff_like_values() {
+        let image = Image::new(3, 1, 1, vec![100.0f32, 250.0, 400.0]).unwrap();
+
+        assert_eq!(
+            to_rgba(&image, DisplayRange::Full).pixels,
+            [0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255]
+        );
+        assert_eq!(thumbnail(&image, 3), to_rgba(&image, DisplayRange::Full));
     }
 
     #[test]
